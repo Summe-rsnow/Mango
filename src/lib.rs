@@ -1,0 +1,47 @@
+//! Mango: 轻量高性能原生本地漫画阅读器
+
+pub mod db;
+pub mod dialogs;
+pub mod i18n;
+pub mod image_loader;
+pub mod scanner;
+pub mod shell;
+pub mod store;
+pub mod ui;
+pub mod views;
+
+use bento::AppMeta;
+use nsh_base::theme;
+use nsh_core::prelude::*;
+
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+
+pub const APP_META: AppMeta = AppMeta {
+    name: "Mango",
+    version: APP_VERSION,
+    tagline: "轻量高性能原生本地漫画阅读器",
+    github_repo: "Summe-rsnow/Mango",
+    license: "Apache-2.0",
+    brand_mark: |size| ui::icons::brand_mark(size).into_element(),
+};
+
+/// The app's UI set (`nsh.json` `"rust"`).
+#[native_module("mango/native")]
+fn native(registry: &mut Registry) {
+    registry.register::<App>();
+}
+
+/// The application's root component (`nsh.json` `"root"`).
+#[component]
+pub fn App() -> impl IntoElement {
+    store::load();
+
+    bento::shell::desktop_window("Mango", 900.0, 600.0, 48.0, || {
+        view()
+            .flex_1()
+            .bg(move || theme().background)
+            .text_color(move || theme().foreground)
+            .p_safe_area()
+            .child(shell::screen())
+    })
+}

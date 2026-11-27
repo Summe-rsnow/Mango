@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="224 156 588 636" width="24" height="24">
+  <defs>
+    <clipPath id="bmMangoClip">
+      <path d="M 556 274 C 668 274, 742 356, 738 474 C 734 592, 656 710, 520 756 C 414 792, 314 756, 294 676 C 278 612, 318 532, 344 456 C 374 368, 444 274, 556 274 Z"/>
+    </clipPath>
+    <clipPath id="bmLeafClip">
+      <path d="M 560 264 C 588 188, 676 156, 756 190 C 710 256, 634 282, 560 264 Z"/>
+    </clipPath>
+
+    <!-- High-contrast saturated gradients readable on both light and dark title bars -->
+    <linearGradient id="bmMangoBodyGrad" x1="330" y1="300" x2="690" y2="750" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde047"/>
+      <stop offset="36%" stop-color="#fbbf24"/>
+      <stop offset="72%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+
+    <radialGradient id="bmMangoBlushGrad" cx="634" cy="404" r="196" fx="648" fy="388" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fb7185" stop-opacity="0.78"/>
+      <stop offset="50%" stop-color="#f97316" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="bmMangoAO" cx="446" cy="480" r="320" gradientUnits="userSpaceOnUse">
+      <stop offset="65%" stop-color="#7c2d12" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#7c2d12" stop-opacity="0.34"/>
+    </radialGradient>
+
+    <linearGradient id="bmStemGrad" x1="518" y1="196" x2="564" y2="286" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="100%" stop-color="#78350f"/>
+    </linearGradient>
+
+    <linearGradient id="bmLeafGrad" x1="564" y1="254" x2="752" y2="188" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="50%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#34d399"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Sculpted stem -->
+  <path d="M 544 282 C 544 246, 534 218, 514 202 C 504 194, 518 178, 532 188 C 556 208, 566 244, 564 282 Z"
+        fill="url(#bmStemGrad)"/>
+
+  <!-- Single sculpted emerald mango leaf -->
+  <path d="M 560 264 C 588 188, 676 156, 756 190 C 710 256, 634 282, 560 264 Z"
+        fill="url(#bmLeafGrad)"/>
+  <g clip-path="url(#bmLeafClip)">
+    <path d="M 568 250 C 598 192, 672 164, 744 190"
+          fill="none" stroke="#d1fae5" stroke-opacity="0.6" stroke-width="5" stroke-linecap="round"/>
+  </g>
+
+  <!-- Pure sculpted mango fruit -->
+  <path d="M 556 274 C 668 274, 742 356, 738 474 C 734 592, 656 710, 520 756 C 414 792, 314 756, 294 676 C 278 612, 318 532, 344 456 C 374 368, 444 274, 556 274 Z"
+        fill="url(#bmMangoBodyGrad)"/>
+  <g clip-path="url(#bmMangoClip)">
+    <circle cx="634" cy="404" r="196" fill="url(#bmMangoBlushGrad)"/>
+    <rect x="270" y="260" width="490" height="530" fill="url(#bmMangoAO)"/>
+    <ellipse cx="448" cy="396" rx="54" ry="26" transform="rotate(-36 448 396)" fill="#fffbeb" fill-opacity="0.48"/>
+  </g>
+</svg>

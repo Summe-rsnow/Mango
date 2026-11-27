@@ -1,0 +1,22 @@
+{
+  "name": "Mango",
+  "id": "com.xcmm.mango",
+  "version": "1.0.0",
+  "build": 1,
+  "singleInstance": true,
+  "icon": "assets/icon.png",
+  "appearance": "system",
+  "theme": "theme.json",
+  "rust": ".",
+  "root": "App",
+  "window": {
+    "minSize": {
+      "width": 900,
+      "height": 600
+    },
+    "titleBar": {
+      "style": "hidden",
+      "height": 48
+    }
+  }
+}

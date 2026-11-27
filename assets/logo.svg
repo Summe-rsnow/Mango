@@ -1,0 +1,122 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <defs>
+    <!-- Squircle app container clip matching Bento/Ramen/Sundae family -->
+    <clipPath id="tileClip">
+      <rect x="64" y="64" width="896" height="896" rx="212"/>
+    </clipPath>
+
+    <!-- Mango silhouette & leaf clips for crisp AO & inner rim glints -->
+    <clipPath id="mangoClip">
+      <path d="M 556 274 C 668 274, 742 356, 738 474 C 734 592, 656 710, 520 756 C 414 792, 314 756, 294 676 C 278 612, 318 532, 344 456 C 374 368, 444 274, 556 274 Z"/>
+    </clipPath>
+    <clipPath id="leafClip">
+      <path d="M 560 264 C 588 188, 676 156, 756 190 C 710 256, 634 282, 560 264 Z"/>
+    </clipPath>
+
+    <!-- Deep obsidian tile canvas matching Bento/Ramen/Sundae family -->
+    <linearGradient id="tileBg" x1="128" y1="72" x2="896" y2="952" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#161f33"/>
+      <stop offset="52%" stop-color="#0e1320"/>
+      <stop offset="100%" stop-color="#090c14"/>
+    </linearGradient>
+
+    <radialGradient id="topAura" cx="512" cy="368" r="430" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.30"/>
+      <stop offset="48%" stop-color="#f97316" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#0e1320" stop-opacity="0"/>
+    </radialGradient>
+
+    <linearGradient id="tileRim" x1="180" y1="64" x2="844" y2="960" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fde68a" stop-opacity="0.28"/>
+      <stop offset="50%" stop-color="#f59e0b" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.06"/>
+    </linearGradient>
+
+    <!-- Soft warm floor glow -->
+    <radialGradient id="levitateGlow" cx="512" cy="816" r="218" gradientUnits="userSpaceOnUse" gradientTransform="translate(0 734) scale(1 0.1)">
+      <stop offset="0%" stop-color="#fbbf24" stop-opacity="0.44"/>
+      <stop offset="55%" stop-color="#ea580c" stop-opacity="0.15"/>
+      <stop offset="100%" stop-color="#ea580c" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Lush sculpted golden-amber mango body -->
+    <linearGradient id="mangoBodyGrad" x1="330" y1="300" x2="690" y2="750" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fef08a"/>
+      <stop offset="28%" stop-color="#fcd34d"/>
+      <stop offset="66%" stop-color="#f59e0b"/>
+      <stop offset="100%" stop-color="#ea580c"/>
+    </linearGradient>
+
+    <!-- Sunlit tropical coral-rose cheek blush -->
+    <radialGradient id="mangoBlushGrad" cx="634" cy="404" r="196" fx="648" fy="388" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fb7185" stop-opacity="0.72"/>
+      <stop offset="48%" stop-color="#f97316" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#f59e0b" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Warm lower-right sculptural ambient occlusion -->
+    <radialGradient id="mangoAO" cx="446" cy="480" r="320" gradientUnits="userSpaceOnUse">
+      <stop offset="62%" stop-color="#7c2d12" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#7c2d12" stop-opacity="0.42"/>
+    </radialGradient>
+
+    <!-- Crisp 5px inner specular rim highlight -->
+    <linearGradient id="mangoRimGrad" x1="336" y1="306" x2="620" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fffbeb" stop-opacity="0.88"/>
+      <stop offset="58%" stop-color="#fef08a" stop-opacity="0.42"/>
+      <stop offset="100%" stop-color="#fbbf24" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Sculpted warm amber stem -->
+    <linearGradient id="stemGrad" x1="518" y1="196" x2="564" y2="286" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#d97706"/>
+      <stop offset="55%" stop-color="#92400e"/>
+      <stop offset="100%" stop-color="#78350f"/>
+    </linearGradient>
+
+    <!-- Vibrant emerald-jade mango leaf -->
+    <linearGradient id="leafGrad" x1="564" y1="254" x2="752" y2="188" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#059669"/>
+      <stop offset="46%" stop-color="#10b981"/>
+      <stop offset="100%" stop-color="#6ee7b7"/>
+    </linearGradient>
+    <linearGradient id="leafAO" x1="648" y1="210" x2="670" y2="278" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#064e3b" stop-opacity="0"/>
+      <stop offset="100%" stop-color="#064e3b" stop-opacity="0.32"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Squircle Container -->
+  <g clip-path="url(#tileClip)">
+    <rect x="64" y="64" width="896" height="896" rx="212" fill="url(#tileBg)"/>
+    <circle cx="512" cy="368" r="430" fill="url(#topAura)"/>
+  </g>
+  <rect x="65" y="65" width="894" height="894" rx="211" fill="none" stroke="url(#tileRim)" stroke-width="2.5"/>
+
+  <!-- Soft floor glow -->
+  <ellipse cx="512" cy="816" rx="206" ry="20" fill="url(#levitateGlow)"/>
+
+  <!-- Sculpted stem -->
+  <path d="M 544 282 C 544 246, 534 218, 514 202 C 504 194, 518 178, 532 188 C 556 208, 566 244, 564 282 Z"
+        fill="url(#stemGrad)"/>
+
+  <!-- Single sculpted emerald mango leaf -->
+  <path d="M 560 264 C 588 188, 676 156, 756 190 C 710 256, 634 282, 560 264 Z"
+        fill="url(#leafGrad)"/>
+  <g clip-path="url(#leafClip)">
+    <rect x="556" y="216" width="208" height="72" fill="url(#leafAO)"/>
+    <path d="M 568 250 C 598 192, 672 164, 744 190"
+          fill="none" stroke="#ecfdf5" stroke-opacity="0.72" stroke-width="4.5" stroke-linecap="round"/>
+  </g>
+
+  <!-- Pure sculpted mango fruit -->
+  <path d="M 556 274 C 668 274, 742 356, 738 474 C 734 592, 656 710, 520 756 C 414 792, 314 756, 294 676 C 278 612, 318 532, 344 456 C 374 368, 444 274, 556 274 Z"
+        fill="url(#mangoBodyGrad)"/>
+  <g clip-path="url(#mangoClip)">
+    <circle cx="634" cy="404" r="196" fill="url(#mangoBlushGrad)"/>
+    <rect x="270" y="260" width="490" height="530" fill="url(#mangoAO)"/>
+    <path d="M 326 516 C 350 426, 412 290, 552 280 C 608 276, 652 294, 684 322"
+          fill="none" stroke="url(#mangoRimGrad)" stroke-width="5.5" stroke-linecap="round"/>
+    <ellipse cx="448" cy="396" rx="54" ry="26" transform="rotate(-36 448 396)" fill="#fffbeb" fill-opacity="0.44"/>
+  </g>
+</svg>

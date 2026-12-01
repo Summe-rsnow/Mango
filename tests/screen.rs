@@ -1,4 +1,4 @@
-//! End-to-end Headless UI integration tests for Mango 1.0.0.
+//! End-to-end Headless UI integration tests for Mango 1.1.0.
 //!
 //! Covers:
 //! - App shell, title bar, sidebar navigation (`漫画库`, `收藏`, `设置`), About dialog, and theme switching
@@ -46,7 +46,13 @@ fn IsolatedMangoApp() -> impl IntoElement {
         view()
             .flex_1()
             .relative()
-            .bg(move || theme().background)
+            .bg(move || {
+                if matches!(store::route(), store::Route::Reader { .. }) {
+                    AdaptiveColor::from(bento::ui::color("reader-canvas").dark)
+                } else {
+                    theme().background
+                }
+            })
             .text_color(move || theme().foreground)
             .p_safe_area()
             .child(shell::screen())
@@ -72,7 +78,9 @@ fn start_isolated(db_path: PathBuf, root_dir: Option<String>) -> Result<Headless
     let _guard = TEST_INIT_LOCK.lock().map_err(|e| e.to_string())?;
     *PENDING_LAUNCH.lock().map_err(|e| e.to_string())? = Some(TestLaunchConfig { db_path, root_dir });
 
-    let mut cfg = EngineConfig::new(Root::of::<IsolatedMangoApp>());
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json")))
+        .map_err(|e| e.to_string())?;
+    let mut cfg = EngineConfig::new(Root::of::<IsolatedMangoApp>().tokens(tokens));
     cfg.viewport = Size::new(Points(1040.0), Points(680.0));
     cfg.environment.os = Os::Windows;
     cfg.environment.idiom = Idiom::Desktop;
@@ -242,7 +250,7 @@ fn shell_sidebar_locale_switch_theme_and_about_dialog() -> Result<(), String> {
     let lib = create_temp_library();
     let mut app = start_isolated(lib.db_path.clone(), None)?;
 
-    // Verify Mango v1.0.0 shell, title bar, and Chinese sidebar labels
+    // Verify Mango v1.1.0 shell, title bar, and Chinese sidebar labels
     assert!(app.screen().shows("Mango"));
     assert!(app.screen().shows(concat!("v", env!("CARGO_PKG_VERSION"))));
     assert!(app.screen().shows("漫画系列"));
@@ -272,7 +280,7 @@ fn shell_sidebar_locale_switch_theme_and_about_dialog() -> Result<(), String> {
     assert!(app.screen().shows("阅读模式"));
     assert!(app.screen().shows("漫画目录"));
 
-    // Switch language to en-US in Settings and verify live updates across settings, sidebar, and shell
+    // Switch language to en-US in Settings and verify live updates across settings, sidebar, shell, and About dialog
     app.press("English")?;
     app.wait_for("Settings")?;
     assert!(app.screen().shows("Reading Mode"));
@@ -287,17 +295,39 @@ fn shell_sidebar_locale_switch_theme_and_about_dialog() -> Result<(), String> {
     assert!(app.screen().shows("Favorites"));
     assert!(app.screen().shows("Language"));
 
+    // Verify Bento title-bar theme buttons and About dialog translate live into English
+    app.press("label:Dark")?;
+    app.press("label:Light")?;
+    app.press("label:System")?;
+    app.press("label:About")?;
+    app.wait_for("Updates")?;
+    assert!(app.screen().shows("Lightweight, high-performance native local comic reader"));
+    assert!(app.screen().shows("Version"));
+    assert!(app.screen().shows("License"));
+    assert!(app.screen().shows("Repository"));
+    assert!(app.screen().shows("Check for updates"));
+    assert!(app.screen().shows("Open GitHub Releases"));
+    assert!(!app.screen().shows("版本更新"));
+    assert!(!app.screen().shows("轻量高性能原生本地漫画阅读器"));
+    app.press("Close")?;
+    app.wait_for_gone("Updates", Duration::from_secs(2))?;
+
     app.press("label:Library")?;
     app.wait_for("Comic Series")?;
     assert!(app.screen().shows("No comic directories configured"));
 
-    // Switch back to zh-CN via sidebar language button
+    // Switch back to zh-CN via sidebar language button and verify About dialog flips back too
     app.press("label:Language")?;
     app.wait_for("漫画系列")?;
     assert!(app.screen().shows("漫画库"));
     assert!(app.screen().shows("收藏"));
     assert!(app.screen().shows("设置"));
     assert!(app.screen().shows("尚未配置漫画目录"));
+    app.press("label:关于")?;
+    app.wait_for("版本更新")?;
+    assert!(app.screen().shows("轻量高性能原生本地漫画阅读器"));
+    app.press("关闭")?;
+    app.wait_for_gone("版本更新", Duration::from_secs(2))?;
 
     Ok(())
 }
@@ -449,7 +479,7 @@ fn reader_modes_rtl_navigation_progress_save_and_continue_reading_banner() -> Re
     app.press("双页")?;
     app.wait_for("1-2 / 4")?;
 
-    app.press("label:RTL")?;
+    app.press("label:从右到左")?;
 
     // Close Quick Settings popover with Escape, then navigate pages in RTL Double PageFlip mode:
     // pressing Left in RTL advances to pages 3-4 / 4
@@ -506,6 +536,212 @@ fn removing_root_dir_in_settings_removes_series_from_library() -> Result<(), Str
     app.wait_for("尚未配置漫画目录")?;
     assert!(!app.screen().shows("Alpha Manga"));
     assert!(!app.screen().shows("Beta Archive"));
+
+    Ok(())
+}
+
+#[test]
+fn reader_page_jump_scroll_pageflip_double_clamp_and_cancel() -> Result<(), String> {
+    let lib = create_temp_library();
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated(lib.db_path.clone(), Some(root_str))?;
+
+    app.press("id:test-add-root")?;
+    app.wait_for("Beta Archive")?;
+    app.press("label:Beta Archive")?;
+    app.wait_for("Vol 01")?;
+    app.press("label:Vol 01")?;
+    app.wait_for_gone("正在扫描...", Duration::from_secs(3))?;
+    app.wait_for("1 / 4")?;
+
+    // Scroll mode: click center page indicator -> type 3 -> Enter -> jumps to 3 / 4
+    app.press("id:reader-page-indicator")?;
+    app.wait_for("id:reader-page-jump-input")?;
+    app.type_text("id:reader-page-jump-input", "3")?;
+    app.press_key("enter")?;
+    app.wait_for_gone("id:reader-page-jump-input", Duration::from_secs(2))?;
+    app.wait_for("3 / 4")?;
+
+    // Out-of-range high (99) via confirm button clamps cleanly to 4 / 4
+    app.press("id:reader-page-indicator")?;
+    app.wait_for("id:reader-page-jump-input")?;
+    app.type_text("id:reader-page-jump-input", "99")?;
+    app.press("id:reader-page-jump-confirm")?;
+    app.wait_for_gone("id:reader-page-jump-input", Duration::from_secs(2))?;
+    app.wait_for("4 / 4")?;
+
+    // Out-of-range low (0) via Enter clamps cleanly to 1 / 4
+    app.press("id:reader-page-indicator")?;
+    app.wait_for("id:reader-page-jump-input")?;
+    app.type_text("id:reader-page-jump-input", "0")?;
+    app.press_key("enter")?;
+    app.wait_for_gone("id:reader-page-jump-input", Duration::from_secs(2))?;
+    app.wait_for("1 / 4")?;
+
+    // Escape cancels page jump without changing page or exiting Reader
+    app.press("id:reader-page-indicator")?;
+    app.wait_for("id:reader-page-jump-input")?;
+    app.type_text("id:reader-page-jump-input", "2")?;
+    app.press_key("escape")?;
+    app.wait_for_gone("id:reader-page-jump-input", Duration::from_secs(2))?;
+    assert!(app.screen().shows("1 / 4"));
+    assert!(app.screen().matches("id:reader-canvas")?);
+
+    // Double spread PageFlip: jumping to page 4 aligns to spread 3-4 / 4, then Left returns to 1-2 / 4
+    app.press("label:阅读器设置")?;
+    app.wait_for("阅读模式")?;
+    app.press("翻页")?;
+    app.wait_for("双页")?;
+    app.press("双页")?;
+    app.wait_for("1-2 / 4")?;
+    app.press_key("escape")?;
+    app.wait_for_gone("双页", Duration::from_secs(2))?;
+
+    app.press("id:reader-page-indicator")?;
+    app.wait_for("id:reader-page-jump-input")?;
+    app.type_text("id:reader-page-jump-input", "4")?;
+    app.press_key("enter")?;
+    app.wait_for_gone("id:reader-page-jump-input", Duration::from_secs(2))?;
+    app.wait_for("3-4 / 4")?;
+
+    app.press_key("left")?;
+    app.wait_for("1-2 / 4")?;
+
+    // Back to Single + zoomed to 125%: typing "10" in jump input must NOT trigger '0' zoom reset
+    app.press("label:阅读器设置")?;
+    app.wait_for("单页")?;
+    app.press("单页")?;
+    app.wait_for("1 / 4")?;
+    app.press("label:放大")?;
+    app.wait_for("125%")?;
+    app.press_key("escape")?;
+    app.wait_for_gone("单页", Duration::from_secs(2))?;
+
+    app.press("id:reader-page-indicator")?;
+    app.wait_for("id:reader-page-jump-input")?;
+    app.type_text("id:reader-page-jump-input", "10")?;
+    assert_eq!(
+        app.screen().input_text("id:reader-page-jump-input")?,
+        Some("10")
+    );
+    app.press_key("enter")?;
+    app.wait_for_gone("id:reader-page-jump-input", Duration::from_secs(2))?;
+    app.wait_for("4 / 4")?;
+
+    // Zoom stayed at 125% while typing '0' inside input, and '0' outside input resets it to 100%
+    app.press("label:阅读器设置")?;
+    app.wait_for("125%")?;
+    app.press_key("escape")?;
+    app.wait_for_gone("125%", Duration::from_secs(2))?;
+    app.press_key("0")?;
+    app.press("label:阅读器设置")?;
+    app.wait_for("100%")?;
+
+    Ok(())
+}
+
+#[test]
+fn reader_stays_dark_when_outer_theme_is_light() -> Result<(), String> {
+    let lib = create_temp_library();
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated(lib.db_path.clone(), Some(root_str))?;
+
+    // Switch outer Mango theme to explicit Light appearance
+    app.set_environment("light color scheme", |env| {
+        env.color_scheme = nsh_engine::ColorScheme::Light;
+    })?;
+    app.press("label:浅色模式")?;
+
+    // Confirm outer Library shell is genuinely in Light mode (#1f1f1f foreground H1)
+    assert_eq!(
+        app.screen().span_style("text:漫画系列 >> nth=1")?.color.0,
+        0x1f1f_1fff
+    );
+
+    // Load series and open Reader
+    app.press("id:test-add-root")?;
+    app.wait_for("Beta Archive")?;
+    app.press("label:Beta Archive")?;
+    app.wait_for("Vol 01")?;
+    app.press("label:Vol 01")?;
+    app.wait_for_gone("正在扫描...", Duration::from_secs(3))?;
+    app.wait_for("1 / 4")?;
+
+    // Canvas, top bar, bottom pill, and page text must stay in dark palette even in Light mode
+    assert_eq!(
+        app.screen()
+            .view_style("id:reader-canvas")?
+            .and_then(|s| s.background_color),
+        Some(0x090b_10ff)
+    );
+    assert_eq!(
+        app.screen()
+            .view_style("id:reader-hud-top")?
+            .and_then(|s| s.background_color),
+        Some(0x1116_20e6)
+    );
+    assert_eq!(
+        app.screen()
+            .view_style("id:reader-hud-bottom")?
+            .and_then(|s| s.background_color),
+        Some(0x1116_20e6)
+    );
+    assert_eq!(
+        app.screen()
+            .span_style("id:reader-hud-bottom >> text:1 / 4")?
+            .color
+            .0,
+        0xf1f5_f9ff
+    );
+
+    // Quick Settings popover & segmented items use dark tokens (not light #ffffff / #041e49)
+    app.press("label:阅读器设置")?;
+    app.wait_for("id:reader-quick-settings-popup")?;
+    assert_eq!(
+        app.screen()
+            .span_style("id:reader-quick-settings-popup >> text:阅读器设置")?
+            .color
+            .0,
+        0xf1f5_f9ff
+    );
+    assert_eq!(
+        app.screen()
+            .span_style("id:reader-quick-settings-popup >> text:滚动")?
+            .color
+            .0,
+        0xd3e3_fdff
+    );
+    app.press_key("escape")?;
+    app.wait_for_gone("id:reader-quick-settings-popup", Duration::from_secs(2))?;
+
+    // Chapter Picker active row uses dark primary-foreground (#062e6f), not light (#ffffff)
+    app.press("label:章节目录")?;
+    app.wait_for("id:reader-chapter-picker-popup")?;
+    assert_eq!(
+        app.screen()
+            .span_style("id:reader-chapter-picker-popup >> text:Vol 01")?
+            .color
+            .0,
+        0x062e_6fff
+    );
+    app.press_key("escape")?;
+    app.wait_for_gone("id:reader-chapter-picker-popup", Duration::from_secs(2))?;
+
+    // Page Jump popover input & confirm button use dark background (#0e1117) and dark primary (#8ab4f8)
+    app.press("id:reader-page-indicator")?;
+    app.wait_for("id:reader-page-jump-popup")?;
+    assert_eq!(
+        app.screen()
+            .view_style("id:reader-page-jump-input")?
+            .and_then(|s| s.background_color),
+        Some(0x0e11_17ff)
+    );
+    assert_eq!(
+        app.screen()
+            .view_style("id:reader-page-jump-confirm")?
+            .and_then(|s| s.background_color),
+        Some(0x8ab4_f8ff)
+    );
 
     Ok(())
 }

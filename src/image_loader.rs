@@ -1,6 +1,6 @@
 //! Image source resolution for disk comic pages and CBZ/ZIP archive entries.
 //!
-//! Verified against `nsh-core 0.7.1` (`src/image/loader.rs`, `src/core/mod.rs`):
+//! Verified against `nsh-core 0.7.2` (`src/image/loader.rs`, `src/core/mod.rs`):
 //! - `nsh_core::image::loader::resolve` handles absolute OS file paths (`Path::is_absolute()`)
 //!   and `file://` URIs directly into `Location::File`, as well as `data:` URIs into `Location::Data`.
 //! - `nsh-core` lays out `Image` nodes with `Length::Auto` along an axis using `ImageSrc::size`

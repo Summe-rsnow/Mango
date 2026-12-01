@@ -36,11 +36,11 @@
       "terminal-foreground": "#1e293b",
       "terminal-border": "#cbd5e1",
       "scrim": "#041e4970",
-      "reader-canvas": "#14171f",
-      "reader-overlay": "#181c26e6",
+      "reader-canvas": "#090b10",
+      "reader-overlay": "#111620e6",
       "reader-overlay-foreground": "#f1f5f9",
       "reader-overlay-muted": "#94a3b8",
-      "reader-overlay-border": "#ffffff1f",
+      "reader-overlay-border": "#ffffff1a",
       "star-active": "#d97706"
     },
     "dark": {

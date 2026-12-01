@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use bento::shell::{NoticeCenter, ThemeMode};
 use bento::updater::{check_latest_release, UpdateStatus};
-use bento::AppMeta;
+use bento::{set_bento_locale, AppMeta, BentoLocale};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use parking_lot::Mutex;
@@ -192,6 +192,12 @@ struct ReaderQuickSettingsState(bool);
 struct ReaderChapterPickerState(bool);
 
 #[derive(Default, Clone, PartialEq)]
+struct ReaderPageJumpOpenState(bool);
+
+#[derive(Default, Clone, PartialEq)]
+struct ReaderPageJumpDraftState(String);
+
+#[derive(Default, Clone, PartialEq)]
 struct ReaderSaveSeqState(u64);
 
 #[derive(Default, Clone, PartialEq)]
@@ -309,6 +315,12 @@ fn reader_qs_sig() -> Signal<ReaderQuickSettingsState> {
 }
 fn reader_cp_sig() -> Signal<ReaderChapterPickerState> {
     global::<ReaderChapterPickerState>()
+}
+fn reader_pj_sig() -> Signal<ReaderPageJumpOpenState> {
+    global::<ReaderPageJumpOpenState>()
+}
+fn reader_pj_draft_sig() -> Signal<ReaderPageJumpDraftState> {
+    global::<ReaderPageJumpDraftState>()
 }
 fn reader_save_seq_sig() -> Signal<ReaderSaveSeqState> {
     global::<ReaderSaveSeqState>()
@@ -554,6 +566,30 @@ pub fn compute_display_page(page_index: usize, image_count: usize, is_double: bo
     }
 }
 
+/// Resolves a 1-based page jump input string into a clamped 0-based page index,
+/// aligning to spread start (`even` index) when `is_double` is active.
+pub fn resolve_jump_page_index(
+    raw: &str,
+    total_images: usize,
+    is_double: bool,
+) -> Option<usize> {
+    if total_images == 0 {
+        return None;
+    }
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parsed = match trimmed.parse::<usize>() {
+        Ok(n) => n,
+        Err(e) if *e.kind() == std::num::IntErrorKind::PosOverflow => total_images,
+        Err(_) => return None,
+    };
+    let page_1based = parsed.clamp(1, total_images);
+    let idx = page_1based - 1;
+    Some(if is_double { idx & !1 } else { idx })
+}
+
 // ── Initialization & Notices ────────────────────────────────────────────────
 
 /// Initializes the store with a database at `db_path` (or the default `%LOCALAPPDATA%\Mango\mango.redb`).
@@ -573,6 +609,7 @@ pub fn init_with_db_path(db_path: Option<PathBuf>) {
                 db_sig().set(DbHandle(Some(Arc::clone(&arc))));
                 settings_sig().set(SettingsState(loaded_settings.clone()));
                 locale_sig().set(LocaleState(loc));
+                set_bento_locale(BentoLocale::from_code(loc.as_code()));
                 last_collection_sig().set(LastCollectionRoute(Route::Library));
             });
             loaded_settings.theme.apply();
@@ -915,7 +952,8 @@ pub fn update_series_meta(
     summary: Option<String>,
 ) -> Result<(), String> {
     let Some(db_arc) = current_db() else {
-        return Err("Database unavailable".to_owned());
+        let loc = locale_sig().get_untracked().0;
+        return Err(i18n::t(loc, "ErrorDbUnavailable").to_owned());
     };
     let clean_name = name.trim().to_owned();
     let final_name = if clean_name.is_empty() {
@@ -952,7 +990,8 @@ pub fn update_series_meta(
 
 pub fn set_series_cover(path: String, cover_path: String) -> Result<(), String> {
     let Some(db_arc) = current_db() else {
-        return Err("Database unavailable".to_owned());
+        let loc = locale_sig().get_untracked().0;
+        return Err(i18n::t(loc, "ErrorDbUnavailable").to_owned());
     };
     {
         let db_guard = db_arc.lock();
@@ -1161,6 +1200,8 @@ pub fn open_reader(series_path: String, chapter_path: String) {
         reader_hud_sig().set(ReaderHudVisibleState(true));
         reader_qs_sig().set(ReaderQuickSettingsState(false));
         reader_cp_sig().set(ReaderChapterPickerState(false));
+        reader_pj_sig().set(ReaderPageJumpOpenState(false));
+        reader_pj_draft_sig().set(ReaderPageJumpDraftState(String::new()));
     });
     navigate(Route::Reader {
         series_path: series_path.clone(),
@@ -1396,6 +1437,7 @@ pub fn reader_hud_visible() -> bool {
     reader_hud_sig().get().0
         || reader_qs_sig().get().0
         || reader_cp_sig().get().0
+        || reader_pj_sig().get().0
 }
 
 pub fn set_reader_hud_visible(visible: bool) {
@@ -1403,7 +1445,10 @@ pub fn set_reader_hud_visible(visible: bool) {
 }
 
 pub fn toggle_reader_hud() {
-    if reader_qs_sig().get_untracked().0 || reader_cp_sig().get_untracked().0 {
+    if reader_qs_sig().get_untracked().0
+        || reader_cp_sig().get_untracked().0
+        || reader_pj_sig().get_untracked().0
+    {
         close_reader_popovers();
         return;
     }
@@ -1418,6 +1463,7 @@ pub fn reader_quick_settings_open() -> bool {
 pub fn set_reader_quick_settings_open(open: bool) {
     batch(|| {
         reader_cp_sig().set(ReaderChapterPickerState(false));
+        reader_pj_sig().set(ReaderPageJumpOpenState(false));
         reader_qs_sig().set(ReaderQuickSettingsState(open));
         if open {
             reader_hud_sig().set(ReaderHudVisibleState(true));
@@ -1437,6 +1483,7 @@ pub fn reader_chapter_picker_open() -> bool {
 pub fn set_reader_chapter_picker_open(open: bool) {
     batch(|| {
         reader_qs_sig().set(ReaderQuickSettingsState(false));
+        reader_pj_sig().set(ReaderPageJumpOpenState(false));
         reader_cp_sig().set(ReaderChapterPickerState(open));
         if open {
             reader_hud_sig().set(ReaderHudVisibleState(true));
@@ -1449,13 +1496,56 @@ pub fn toggle_reader_chapter_picker() {
     set_reader_chapter_picker_open(next);
 }
 
+pub fn reader_page_jump_open() -> bool {
+    reader_pj_sig().get().0
+}
+
+pub fn reader_page_jump_draft() -> String {
+    reader_pj_draft_sig().get().0
+}
+
+pub fn set_reader_page_jump_draft(draft: impl Into<String>) {
+    reader_pj_draft_sig().set(ReaderPageJumpDraftState(draft.into()));
+}
+
+pub fn set_reader_page_jump_open(open: bool) {
+    let total = reader_images_sig().with_untracked(|imgs| imgs.0.len());
+    let cur = reader_page_sig().get_untracked().0;
+    batch(|| {
+        reader_qs_sig().set(ReaderQuickSettingsState(false));
+        reader_cp_sig().set(ReaderChapterPickerState(false));
+        reader_pj_sig().set(ReaderPageJumpOpenState(open));
+        if open {
+            reader_hud_sig().set(ReaderHudVisibleState(true));
+            let initial = if total == 0 {
+                String::new()
+            } else {
+                (cur + 1).min(total).to_string()
+            };
+            reader_pj_draft_sig().set(ReaderPageJumpDraftState(initial));
+        }
+    });
+}
+
+pub fn reader_jump_to_page_str(raw: &str) -> Option<usize> {
+    let total = reader_images_sig().with_untracked(|imgs| imgs.0.len());
+    let target = resolve_jump_page_index(raw, total, reader_is_double_untracked());
+    reader_pj_sig().set(ReaderPageJumpOpenState(false));
+    if let Some(idx) = target {
+        reader_set_page(idx);
+    }
+    target
+}
+
 pub fn close_reader_popovers() -> bool {
     let qs = reader_qs_sig().get_untracked().0;
     let cp = reader_cp_sig().get_untracked().0;
-    if qs || cp {
+    let pj = reader_pj_sig().get_untracked().0;
+    if qs || cp || pj {
         batch(|| {
             reader_qs_sig().set(ReaderQuickSettingsState(false));
             reader_cp_sig().set(ReaderChapterPickerState(false));
+            reader_pj_sig().set(ReaderPageJumpOpenState(false));
         });
         true
     } else {
@@ -1556,6 +1646,8 @@ pub fn reader_go_to_chapter(index: usize) {
     batch(|| {
         reader_cp_sig().set(ReaderChapterPickerState(false));
         reader_qs_sig().set(ReaderQuickSettingsState(false));
+        reader_pj_sig().set(ReaderPageJumpOpenState(false));
+        reader_pj_draft_sig().set(ReaderPageJumpDraftState(String::new()));
         reader_chapter_sig().set(ReaderChapterState(ch.path.clone()));
         reader_chapter_idx_sig().set(ReaderChapterIdxState(index));
         reader_images_sig().set(ReaderImagesState(Vec::new()));
@@ -1641,6 +1733,7 @@ pub fn locale() -> Locale {
 
 pub fn set_locale(next: Locale) {
     locale_sig().set(LocaleState(next));
+    set_bento_locale(BentoLocale::from_code(next.as_code()));
     update_settings_and_persist(|s| s.language = next.as_code().to_owned());
 }
 
@@ -1864,5 +1957,16 @@ mod tests {
         assert_eq!(compute_total_pages(0, true), 0);
         assert_eq!(compute_display_page(2, 5, true), 2);
         assert_eq!(compute_display_page(2, 5, false), 3);
+
+        assert_eq!(resolve_jump_page_index("1", 4, false), Some(0));
+        assert_eq!(resolve_jump_page_index("3", 4, false), Some(2));
+        assert_eq!(resolve_jump_page_index("0", 4, false), Some(0));
+        assert_eq!(resolve_jump_page_index("99", 4, false), Some(3));
+        assert_eq!(resolve_jump_page_index("99999999999999999999999", 4, false), Some(3));
+        assert_eq!(resolve_jump_page_index("4", 4, true), Some(2));
+        assert_eq!(resolve_jump_page_index("2", 4, true), Some(0));
+        assert_eq!(resolve_jump_page_index("", 4, false), None);
+        assert_eq!(resolve_jump_page_index("abc", 4, false), None);
+        assert_eq!(resolve_jump_page_index("2", 0, false), None);
     }
 }

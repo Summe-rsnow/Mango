@@ -84,7 +84,13 @@ pub fn screen() -> impl IntoElement {
     view()
         .flex_1()
         .relative()
-        .bg(move || theme().background)
+        .bg(move || {
+            if is_reader() {
+                AdaptiveColor::from(color("reader-canvas").dark)
+            } else {
+                theme().background
+            }
+        })
         .text_color(move || theme().foreground)
         .child(
             when(is_reader, move || {
@@ -104,7 +110,7 @@ pub fn screen() -> impl IntoElement {
                     )
             }),
         )
-        .child(store::notices().overlay(move || !any_modal_open()))
+        .child(store::notices().overlay(move || !any_modal_open() && !is_reader()))
         .child(dialogs::about_dialog_overlay())
         .child(dialogs::quick_edit_dialog_overlay())
         .child(dialogs::cover_picker_dialog_overlay())

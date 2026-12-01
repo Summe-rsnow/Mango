@@ -132,6 +132,10 @@ fn zh_cn(key: &'static str) -> &'static str {
         "ReaderEnd" => "已到末尾",
         "ReaderRTL" => "从右到左",
         "ReaderResetZoom" => "重置缩放",
+        "ReaderJumpToPage" => "点击输入页码跳转",
+        "ReaderJumpPageLabel" => "页码",
+        "ReaderJumpConfirm" => "跳转",
+        "ReaderJumpPlaceholder" => "页码",
 
         "FitModeWidth" => "宽度",
         "FitModeHeight" => "高度",
@@ -188,6 +192,9 @@ fn zh_cn(key: &'static str) -> &'static str {
         "NoticeDirAdded" => "已添加漫画目录",
         "NoticeDirRemoved" => "已移除漫画目录",
         "NoticeScanFailed" => "扫描漫画目录失败",
+        "ErrorDbUnavailable" => "数据库不可用",
+        "DialogImageFilter" => "图片",
+        "AppTagline" => "轻量高性能原生本地漫画阅读器",
         _ => key,
     }
 }
@@ -271,6 +278,10 @@ fn en_us(key: &'static str) -> &'static str {
         "ReaderEnd" => "The End",
         "ReaderRTL" => "RTL",
         "ReaderResetZoom" => "Reset Zoom",
+        "ReaderJumpToPage" => "Jump to page",
+        "ReaderJumpPageLabel" => "Page",
+        "ReaderJumpConfirm" => "Go",
+        "ReaderJumpPlaceholder" => "Page",
 
         "FitModeWidth" => "Width",
         "FitModeHeight" => "Height",
@@ -327,6 +338,9 @@ fn en_us(key: &'static str) -> &'static str {
         "NoticeDirAdded" => "Comic directory added",
         "NoticeDirRemoved" => "Comic directory removed",
         "NoticeScanFailed" => "Failed to scan comic directories",
+        "ErrorDbUnavailable" => "Database unavailable",
+        "DialogImageFilter" => "Images",
+        "AppTagline" => "Lightweight, high-performance native local comic reader",
         _ => key,
     }
 }
@@ -425,5 +439,14 @@ mod tests {
         assert_eq!(batch_selected(Locale::ZhCn, 3), "已选择 3 项");
         assert_eq!(reader_zoom(Locale::EnUs, 125), "Zoom 125%");
         assert_eq!(page_progress(Locale::ZhCn, 2, 18), "第 2 / 18 页");
+        assert_eq!(t(Locale::ZhCn, "ReaderJumpConfirm"), "跳转");
+        assert_eq!(t(Locale::EnUs, "ReaderJumpConfirm"), "Go");
+        assert_eq!(t(Locale::ZhCn, "ErrorDbUnavailable"), "数据库不可用");
+        assert_eq!(t(Locale::EnUs, "ErrorDbUnavailable"), "Database unavailable");
+        assert_eq!(t(Locale::ZhCn, "AppTagline"), "轻量高性能原生本地漫画阅读器");
+        assert_eq!(
+            t(Locale::EnUs, "AppTagline"),
+            "Lightweight, high-performance native local comic reader"
+        );
     }
 }

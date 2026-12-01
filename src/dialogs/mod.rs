@@ -14,8 +14,9 @@ use crate::ui::{
 /// About & GitHub Releases update-check modal overlay.
 pub fn about_dialog_overlay() -> impl IntoElement {
     when(store::about_open, || {
-        bento::updater::about_dialog(
+        bento::updater::about_dialog_with_tagline(
             crate::APP_META,
+            move || SharedString::from(t("AppTagline")),
             store::update_status,
             || store::check_for_updates(crate::APP_META),
             || store::set_about_open(false),
@@ -189,7 +190,7 @@ pub fn cover_picker_dialog_overlay() -> impl IntoElement {
                             || {
                                 spawn(async move {
                                     let dialog = OpenDialog::files().filter(FileFilter::new(
-                                        "Images",
+                                        t("DialogImageFilter"),
                                         ["png", "jpg", "jpeg", "webp", "bmp", "gif"],
                                     ));
                                     match pick_paths(dialog).await {

@@ -7,13 +7,11 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use bento::shell::{is_window_fullscreen, set_window_fullscreen, toggle_window_fullscreen};
-use bento::ui::{
-    color, focus_ring, hint_tooltip, icons, radius, segmented_text_group, segmented_text_item,
-    styled_popover, toggle_switch, MOTION_FAST_MS,
-};
-use nsh_base::{button, theme, PopoverEvent};
+use bento::ui::{color, icons, radius, styled_popover, MOTION_FAST_MS, MOTION_INSTANT_MS};
+use nsh_base::{button, input, switch, theme, tooltip, PopoverEvent};
 use nsh_core::element::desktop::{title_bar, WindowRef};
-use nsh_core::element::ImageSrc;
+use nsh_core::element::{ImageSrc, IntoTooltip, StyleRefinement};
+use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use crate::db::models::{FitMode, PageLayout, ReadingMode};
@@ -22,6 +20,142 @@ use crate::store::{self, Route};
 
 fn tr(key: &'static str) -> SharedString {
     SharedString::from(i18n::t(store::locale(), key))
+}
+
+/// Locks any adaptive theme color to its dark-mode value so the immersive reader
+/// always preserves its dark palette regardless of the outer application theme.
+fn reader_dark(c: AdaptiveColor) -> AdaptiveColor {
+    AdaptiveColor::from(c.dark)
+}
+
+fn reader_color(name: &'static str) -> AdaptiveColor {
+    reader_dark(color(name))
+}
+
+fn reader_focus_ring(s: StyleRefinement) -> StyleRefinement {
+    s.outline(px(2.0))
+        .outline_color(move || reader_dark(theme().ring))
+}
+
+fn reader_hint_tooltip(label: impl IntoReactive<SharedString>) -> impl IntoTooltip {
+    tooltip()
+        .delay(250.0)
+        .transition_all()
+        .duration(move || if reduce_motion() { 0.0 } else { MOTION_INSTANT_MS })
+        .starting_style(|s| s.opacity(0.0).scale(0.95))
+        .ending_style(|s| s.opacity(0.0).scale(0.95))
+        .child(
+            view()
+                .px_2()
+                .py_1()
+                .rounded(radius)
+                .border_1()
+                .border_color(move || reader_color("reader-overlay-border"))
+                .bg(move || reader_dark(theme().popover))
+                .shadow_sm()
+                .child(
+                    text(label)
+                        .text_xs()
+                        .text_color(move || reader_color("reader-overlay-foreground")),
+                ),
+        )
+}
+
+fn reader_segmented_group() -> View {
+    view()
+        .flex_row()
+        .items_center()
+        .gap(px(2.0))
+        .p(px(2.0))
+        .rounded(radius)
+        .border_1()
+        .border_color(move || reader_color("reader-overlay-border"))
+        .bg(move || reader_dark(theme().muted))
+}
+
+fn reader_segmented_item(
+    active: impl Fn() -> bool + Copy + 'static,
+    label: impl IntoReactive<SharedString>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    button()
+        .on_press(on_press)
+        .selected(active)
+        .h(px(24.0))
+        .px(px(10.0))
+        .flex_shrink_0()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.0))
+        .style_when(active, |s| s.bg(move || reader_dark(theme().accent)))
+        .hover(move |s| {
+            s.bg(move || {
+                if active() {
+                    reader_dark(theme().accent)
+                } else {
+                    reader_dark(theme().secondary)
+                }
+            })
+        })
+        .active(|s| s.scale(move || if reduce_motion() { 1.0_f32 } else { 0.97_f32 }))
+        .transition_transform()
+        .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
+        .focus_visible(reader_focus_ring)
+        .child(
+            text(label)
+                .text_xs()
+                .style_with(move |s| {
+                    if active() {
+                        s.font_weight(FontWeight::MEDIUM)
+                            .text_color(move || reader_dark(theme().accent_foreground))
+                    } else {
+                        s.text_color(move || reader_color("reader-overlay-muted"))
+                    }
+                }),
+        )
+}
+
+fn reader_toggle_switch<M>(
+    checked: impl Fn() -> bool + Copy + 'static,
+    accessibility_label: impl nsh_core::element::IntoProp<Option<SharedString>, M>,
+    on_change: impl Fn(bool) + 'static,
+) -> impl IntoElement {
+    switch()
+        .checked(checked)
+        .accessibility_label(accessibility_label)
+        .on_change(move |next: &bool| on_change(*next))
+        .focus_visible(reader_focus_ring)
+        .h_8()
+        .flex_row()
+        .items_center()
+        .gap_2()
+        .track_style(|s: StyleRefinement| {
+            s.w(px(36.0))
+                .h(px(20.0))
+                .rounded_full()
+                .bg(move || reader_dark(theme().muted))
+                .border_1()
+                .border_color(move || reader_color("reader-overlay-border"))
+                .px(px(2.0))
+                .justify_center()
+                .transition_colors()
+                .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
+                .checked(|c| {
+                    c.bg(move || reader_dark(theme().primary))
+                        .border_color(move || reader_dark(theme().primary))
+                })
+        })
+        .thumb_style(|s: StyleRefinement| {
+            s.size(px(14.0))
+                .rounded_full()
+                .bg(move || reader_color("reader-overlay-foreground"))
+                .transition_transform()
+                .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
+                .checked(|c| {
+                    c.translate_x(px(16.0))
+                        .bg(move || reader_dark(theme().primary_foreground))
+                })
+        })
 }
 
 fn reader_svg_icon(
@@ -49,7 +183,7 @@ where
     view()
         .window_drag(false)
         .flex_shrink_0()
-        .tooltip(hint_tooltip(tip))
+        .tooltip(reader_hint_tooltip(tip))
         .child(
             button()
                 .on_press(on_press)
@@ -63,11 +197,11 @@ where
                 .transition_transform()
                 .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
                 .active(|s| s.scale(move || if reduce_motion() { 1.0_f32 } else { 0.95_f32 }))
-                .focus_visible(focus_ring)
+                .focus_visible(reader_focus_ring)
                 .disabled_style(|s| s.opacity(0.35))
-                .hover(|s| s.bg(move || color("reader-overlay-border")))
+                .hover(|s| s.bg(move || reader_color("reader-overlay-border")))
                 .child(reader_svg_icon(markup, 16.0, move || {
-                    color("reader-overlay-foreground")
+                    reader_color("reader-overlay-foreground")
                 })),
         )
 }
@@ -86,7 +220,7 @@ where
     view()
         .window_drag(false)
         .flex_shrink_0()
-        .tooltip(hint_tooltip(tip))
+        .tooltip(reader_hint_tooltip(tip))
         .child(
             button()
                 .on_press(on_press)
@@ -99,12 +233,12 @@ where
                 .transition_transform()
                 .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
                 .active(|s| s.scale(move || if reduce_motion() { 1.0_f32 } else { 0.95_f32 }))
-                .focus_visible(focus_ring)
-                .hover(|s| s.bg(move || color("reader-overlay-border")))
+                .focus_visible(reader_focus_ring)
+                .hover(|s| s.bg(move || reader_color("reader-overlay-border")))
                 .child(
                     svg(move || ImageSrc::svg_markup(markup()))
                         .size(px(16.0))
-                        .text_color(move || color("reader-overlay-foreground")),
+                        .text_color(move || reader_color("reader-overlay-foreground")),
                 ),
         )
 }
@@ -178,12 +312,12 @@ fn scroll_reader_view(
                                 .h(px(420.0))
                                 .rounded(radius)
                                 .border_1()
-                                .border_color(move || color("reader-overlay-border"))
-                                .bg(move || color("reader-overlay"))
+                                .border_color(move || reader_color("reader-overlay-border"))
+                                .bg(move || reader_color("reader-overlay"))
                                 .items_center()
                                 .justify_center()
                                 .child(reader_svg_icon(icons::IMAGE, 28.0, move || {
-                                    color("reader-overlay-muted")
+                                    reader_color("reader-overlay-muted")
                                 }))
                         },
                     ))
@@ -434,6 +568,15 @@ fn pageflip_reader_view(viewport: Signal<(f32, f32)>) -> impl IntoElement {
         )
 }
 
+fn reader_styled_popover() -> nsh_base::PopoverElement {
+    let p = styled_popover().offset(px(6.0)).margin(px(8.0));
+    if reduce_motion() {
+        p.popup_starting_style(|s| s).popup_ending_style(|s| s)
+    } else {
+        p
+    }
+}
+
 fn chapter_picker_popover() -> impl IntoElement {
     let trigger = button()
         .accessibility_label(move || Some(tr("ReaderChapters")))
@@ -445,25 +588,25 @@ fn chapter_picker_popover() -> impl IntoElement {
         .gap_1p5()
         .rounded(radius)
         .border_1()
-        .border_color(move || color("reader-overlay-border"))
-        .hover(|s| s.bg(move || color("reader-overlay-border")))
+        .border_color(move || reader_color("reader-overlay-border"))
+        .hover(|s| s.bg(move || reader_color("reader-overlay-border")))
         .transition_transform()
         .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
         .active(|s| s.scale(move || if reduce_motion() { 1.0_f32 } else { 0.97_f32 }))
-        .focus_visible(focus_ring)
+        .focus_visible(reader_focus_ring)
         .child(
             text(store::reader_current_chapter_name)
                 .text_xs()
                 .font_weight(FontWeight::MEDIUM)
                 .number_of_lines(1)
-                .text_color(move || color("reader-overlay-foreground")),
+                .text_color(move || reader_color("reader-overlay-foreground")),
         )
         .child(reader_svg_icon(icons::CHEVRON_DOWN, 13.0, move || {
-            color("reader-overlay-muted")
+            reader_color("reader-overlay-muted")
         }));
 
     view().window_drag(false).child(
-        styled_popover()
+        reader_styled_popover()
             .open(move || Some(store::reader_chapter_picker_open()))
             .on_open_change(|e: &PopoverEvent| {
                 if let PopoverEvent::OpenChange(open, _) = e {
@@ -477,20 +620,24 @@ fn chapter_picker_popover() -> impl IntoElement {
                     .p_2()
                     .rounded(radius)
                     .border_1()
-                    .border_color(move || color("reader-overlay-border"))
-                    .bg(move || color("reader-overlay"))
+                    .border_color(move || reader_color("reader-overlay-border"))
+                    .bg(move || reader_color("reader-overlay"))
+                    .text_color(move || reader_color("reader-overlay-foreground"))
                     .shadow_lg()
+                    .transition_all()
+                    .duration(move || if reduce_motion() { 0.0 } else { MOTION_INSTANT_MS })
             })
             .trigger(trigger)
             .child(
                 view()
+                    .test_id("reader-chapter-picker-popup")
                     .gap_2()
                     .child(
                         text(move || tr("ReaderChapters"))
                             .text_xs()
                             .font_weight(FontWeight::SEMIBOLD)
                             .px_1()
-                            .text_color(move || color("reader-overlay-muted")),
+                            .text_color(move || reader_color("reader-overlay-muted")),
                     )
                     .child(
                         scroll()
@@ -519,17 +666,19 @@ fn chapter_picker_popover() -> impl IntoElement {
                                             .justify_between()
                                             .gap_2()
                                             .rounded(px(6.0))
-                                            .style_when(is_active, |s| s.bg(move || theme().primary))
+                                            .style_when(is_active, |s| {
+                                                s.bg(move || reader_dark(theme().primary))
+                                            })
                                             .hover(move |s| {
                                                 s.bg(move || {
                                                     if is_active() {
-                                                        theme().primary
+                                                        reader_dark(theme().primary)
                                                     } else {
-                                                        color("reader-overlay-border")
+                                                        reader_color("reader-overlay-border")
                                                     }
                                                 })
                                             })
-                                            .focus_visible(focus_ring)
+                                            .focus_visible(reader_focus_ring)
                                             .child(
                                                 text(move || ch.get().name)
                                                     .flex_1()
@@ -538,9 +687,9 @@ fn chapter_picker_popover() -> impl IntoElement {
                                                     .text_xs()
                                                     .text_color(move || {
                                                         if is_active() {
-                                                            theme().primary_foreground
+                                                            reader_dark(theme().primary_foreground)
                                                         } else {
-                                                            color("reader-overlay-foreground")
+                                                            reader_color("reader-overlay-foreground")
                                                         }
                                                     }),
                                             )
@@ -555,9 +704,9 @@ fn chapter_picker_popover() -> impl IntoElement {
                                                 .tabular_nums()
                                                 .text_color(move || {
                                                     if is_active() {
-                                                        theme().primary_foreground
+                                                        reader_dark(theme().primary_foreground)
                                                     } else {
-                                                        color("reader-overlay-muted")
+                                                        reader_color("reader-overlay-muted")
                                                     }
                                                 }),
                                             )
@@ -578,7 +727,7 @@ fn quick_settings_row(label_key: &'static str, control: impl IntoElement) -> imp
         .child(
             text(move || tr(label_key))
                 .text_xs()
-                .text_color(move || color("reader-overlay-muted")),
+                .text_color(move || reader_color("reader-overlay-muted")),
         )
         .child(control)
 }
@@ -594,18 +743,18 @@ fn quick_settings_popover() -> impl IntoElement {
         .transition_transform()
         .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
         .active(|s| s.scale(move || if reduce_motion() { 1.0_f32 } else { 0.95_f32 }))
-        .focus_visible(focus_ring)
-        .hover(|s| s.bg(move || color("reader-overlay-border")))
+        .focus_visible(reader_focus_ring)
+        .hover(|s| s.bg(move || reader_color("reader-overlay-border")))
         .child(reader_svg_icon(icons::SLIDERS, 16.0, move || {
-            color("reader-overlay-foreground")
+            reader_color("reader-overlay-foreground")
         }));
 
     view()
         .window_drag(false)
         .flex_shrink_0()
-        .tooltip(hint_tooltip(move || tr("ReaderSettings")))
+        .tooltip(reader_hint_tooltip(move || tr("ReaderSettings")))
         .child(
-            styled_popover()
+            reader_styled_popover()
                 .open(move || Some(store::reader_quick_settings_open()))
                 .on_open_change(|e: &PopoverEvent| {
                     if let PopoverEvent::OpenChange(open, _) = e {
@@ -619,29 +768,33 @@ fn quick_settings_popover() -> impl IntoElement {
                         .p_3()
                         .rounded(radius)
                         .border_1()
-                        .border_color(move || color("reader-overlay-border"))
-                        .bg(move || color("reader-overlay"))
+                        .border_color(move || reader_color("reader-overlay-border"))
+                        .bg(move || reader_color("reader-overlay"))
+                        .text_color(move || reader_color("reader-overlay-foreground"))
                         .shadow_lg()
+                        .transition_all()
+                        .duration(move || if reduce_motion() { 0.0 } else { MOTION_INSTANT_MS })
                 })
                 .trigger(trigger)
                 .child(
                     view()
+                        .test_id("reader-quick-settings-popup")
                         .gap_3()
                         .child(
                             text(move || tr("ReaderSettings"))
                                 .text_xs()
                                 .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || color("reader-overlay-foreground")),
+                                .text_color(move || reader_color("reader-overlay-foreground")),
                         )
                         .child(quick_settings_row(
                             "SettingsReadingMode",
-                            segmented_text_group()
-                                .child(segmented_text_item(
+                            reader_segmented_group()
+                                .child(reader_segmented_item(
                                     move || store::reader_mode() == ReadingMode::Scroll,
                                     move || tr("ReaderScroll"),
                                     move || store::reader_set_mode(ReadingMode::Scroll),
                                 ))
-                                .child(segmented_text_item(
+                                .child(reader_segmented_item(
                                     move || store::reader_mode() == ReadingMode::PageFlip,
                                     move || tr("ReaderPageFlip"),
                                     move || store::reader_set_mode(ReadingMode::PageFlip),
@@ -652,13 +805,13 @@ fn quick_settings_popover() -> impl IntoElement {
                             move || {
                                 quick_settings_row(
                                     "SettingsLayout",
-                                    segmented_text_group()
-                                        .child(segmented_text_item(
+                                    reader_segmented_group()
+                                        .child(reader_segmented_item(
                                             move || store::reader_layout() == PageLayout::Single,
                                             move || tr("SettingsLayoutSingle"),
                                             move || store::reader_set_layout(PageLayout::Single),
                                         ))
-                                        .child(segmented_text_item(
+                                        .child(reader_segmented_item(
                                             move || store::reader_layout() == PageLayout::Double,
                                             move || tr("SettingsLayoutDouble"),
                                             move || store::reader_set_layout(PageLayout::Double),
@@ -668,23 +821,23 @@ fn quick_settings_popover() -> impl IntoElement {
                         ))
                         .child(quick_settings_row(
                             "ReaderFit",
-                            segmented_text_group()
-                                .child(segmented_text_item(
+                            reader_segmented_group()
+                                .child(reader_segmented_item(
                                     move || store::reader_fit_mode() == FitMode::Width,
                                     move || tr("FitModeWidth"),
                                     move || store::reader_set_fit_mode(FitMode::Width),
                                 ))
-                                .child(segmented_text_item(
+                                .child(reader_segmented_item(
                                     move || store::reader_fit_mode() == FitMode::Height,
                                     move || tr("FitModeHeight"),
                                     move || store::reader_set_fit_mode(FitMode::Height),
                                 ))
-                                .child(segmented_text_item(
+                                .child(reader_segmented_item(
                                     move || store::reader_fit_mode() == FitMode::Best,
                                     move || tr("FitModeBest"),
                                     move || store::reader_set_fit_mode(FitMode::Best),
                                 ))
-                                .child(segmented_text_item(
+                                .child(reader_segmented_item(
                                     move || store::reader_fit_mode() == FitMode::Actual,
                                     move || tr("FitModeActual"),
                                     move || store::reader_set_fit_mode(FitMode::Actual),
@@ -692,7 +845,11 @@ fn quick_settings_popover() -> impl IntoElement {
                         ))
                         .child(quick_settings_row(
                             "ReaderRTL",
-                            toggle_switch(store::reader_rtl, "RTL", None, store::set_rtl),
+                            reader_toggle_switch(
+                                store::reader_rtl,
+                                move || Some(tr("ReaderRTL")),
+                                store::set_rtl,
+                            ),
                         ))
                         .child(quick_settings_row(
                             "ReaderResetZoom",
@@ -717,12 +874,22 @@ fn quick_settings_popover() -> impl IntoElement {
                                         .justify_center()
                                         .rounded(radius)
                                         .border_1()
-                                        .border_color(move || color("reader-overlay-border"))
-                                        .hover(|s| s.bg(move || color("reader-overlay-border")))
+                                        .border_color(move || {
+                                            reader_color("reader-overlay-border")
+                                        })
+                                        .hover(|s| {
+                                            s.bg(move || reader_color("reader-overlay-border"))
+                                        })
                                         .transition_transform()
-                                        .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
-                                        .active(|s| s.scale(move || if reduce_motion() { 1.0_f32 } else { 0.97_f32 }))
-                                        .focus_visible(focus_ring)
+                                        .duration(move || {
+                                            if reduce_motion() { 0.0 } else { MOTION_FAST_MS }
+                                        })
+                                        .active(|s| {
+                                            s.scale(move || {
+                                                if reduce_motion() { 1.0_f32 } else { 0.97_f32 }
+                                            })
+                                        })
+                                        .focus_visible(reader_focus_ring)
                                         .child(
                                             text(move || {
                                                 let pct =
@@ -731,7 +898,9 @@ fn quick_settings_popover() -> impl IntoElement {
                                             })
                                             .text_xs()
                                             .tabular_nums()
-                                            .text_color(move || color("reader-overlay-foreground")),
+                                            .text_color(move || {
+                                                reader_color("reader-overlay-foreground")
+                                            }),
                                         ),
                                 )
                                 .child(reader_icon_button(
@@ -754,6 +923,7 @@ fn hud_top_bar(win: WindowRef) -> impl IntoElement {
     let win_fs_tip = win.clone();
 
     let bar = view()
+        .test_id("reader-hud-top")
         .absolute()
         .top_0()
         .left_0()
@@ -765,9 +935,9 @@ fn hud_top_bar(win: WindowRef) -> impl IntoElement {
         .flex_row()
         .items_center()
         .gap_2()
-        .bg(move || color("reader-overlay"))
+        .bg(move || reader_color("reader-overlay"))
         .border_b_1()
-        .border_color(move || color("reader-overlay-border"))
+        .border_color(move || reader_color("reader-overlay-border"))
         .child(reader_icon_button(
             icons::ARROW_LEFT,
             move || Some(tr("ReaderBack")),
@@ -808,7 +978,7 @@ fn hud_top_bar(win: WindowRef) -> impl IntoElement {
                                 .text_xs()
                                 .font_weight(FontWeight::MEDIUM)
                                 .number_of_lines(1)
-                                .text_color(move || color("reader-overlay-foreground")),
+                                .text_color(move || reader_color("reader-overlay-foreground")),
                         )
                     }),
                 )
@@ -862,11 +1032,200 @@ fn hud_top_bar(win: WindowRef) -> impl IntoElement {
     }
 }
 
+fn page_jump_popover(scroll_list_ref: ElementRef) -> impl IntoElement {
+    let list_submit = scroll_list_ref.clone();
+    let list_confirm = scroll_list_ref;
+
+    let trigger = button()
+        .test_id("reader-page-indicator")
+        .disabled(|| store::reader_image_count() == 0)
+        .accessibility_label(move || Some(tr("ReaderJumpToPage")))
+        .h(px(28.0))
+        .px_2p5()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .transition_transform()
+        .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
+        .active(|s| s.scale(move || if reduce_motion() { 1.0_f32 } else { 0.97_f32 }))
+        .focus_visible(reader_focus_ring)
+        .disabled_style(|s| s.opacity(0.45))
+        .hover(|s| s.bg(move || reader_color("reader-overlay-border")))
+        .child(
+            text(move || {
+                let total = store::reader_image_count();
+                if total == 0 {
+                    return "0 / 0".to_owned();
+                }
+                let p = store::reader_page();
+                if store::reader_is_double() && p + 1 < total {
+                    format!("{}-{} / {total}", p + 1, p + 2)
+                } else {
+                    format!("{} / {total}", p + 1)
+                }
+            })
+            .text_xs()
+            .tabular_nums()
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(move || reader_color("reader-overlay-foreground")),
+        );
+
+    let jump_with_draft = move |list: &ElementRef| {
+        let draft = untracked(store::reader_page_jump_draft);
+        if let Some(target) = store::reader_jump_to_page_str(&draft)
+            && store::reader_is_scroll()
+        {
+            list.scroll_to_index(
+                target as u32,
+                percentage(0.0),
+                px(0.0),
+                !reduce_motion(),
+            );
+        }
+    };
+
+    view()
+        .tooltip(reader_hint_tooltip(move || tr("ReaderJumpToPage")))
+        .child(
+            reader_styled_popover()
+                .open(move || Some(store::reader_page_jump_open()))
+                .on_open_change(|e: &PopoverEvent| {
+                    if let PopoverEvent::OpenChange(open, _) = e {
+                        if *open && untracked(store::reader_image_count) == 0 {
+                            store::set_reader_page_jump_open(false);
+                        } else {
+                            store::set_reader_page_jump_open(*open);
+                            if *open {
+                                // Start empty so typing digits immediately replaces the placeholder.
+                                store::set_reader_page_jump_draft("");
+                            }
+                        }
+                    }
+                })
+                .placement(Placement::Top)
+                .align(Align::Center)
+                .offset(px(8.0))
+                .popup_style(|s| {
+                    s.p_2()
+                        .rounded(radius)
+                        .border_1()
+                        .border_color(move || reader_color("reader-overlay-border"))
+                        .bg(move || reader_color("reader-overlay"))
+                        .text_color(move || reader_color("reader-overlay-foreground"))
+                        .shadow_lg()
+                        .transition_all()
+                        .duration(move || if reduce_motion() { 0.0 } else { MOTION_INSTANT_MS })
+                })
+                .trigger(trigger)
+                .child(
+                    view()
+                        .test_id("reader-page-jump-popup")
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(
+                            text(move || tr("ReaderJumpPageLabel"))
+                                .text_xs()
+                                .text_color(move || reader_color("reader-overlay-muted")),
+                        )
+                        .child(
+                            input()
+                                .test_id("reader-page-jump-input")
+                                .value(store::reader_page_jump_draft)
+                                .placeholder(move || {
+                                    let total = store::reader_image_count();
+                                    if total == 0 {
+                                        "0".to_owned()
+                                    } else {
+                                        (store::reader_page() + 1).min(total).to_string()
+                                    }
+                                })
+                                .label(move || tr("ReaderJumpPageLabel"))
+                                .auto_focus(true)
+                                .keyboard_type(KeyboardType::Number)
+                                .keyboard_appearance(KeyboardAppearance::Dark)
+                                .return_key_type(ReturnKeyType::Go)
+                                .submit_behavior(SubmitBehavior::Submit)
+                                .w(px(64.0))
+                                .h(px(28.0))
+                                .px_2()
+                                .text_xs()
+                                .tabular_nums()
+                                .rounded(px(6.0))
+                                .border_1()
+                                .border_color(move || reader_dark(theme().input))
+                                .bg(move || reader_dark(theme().background))
+                                .text_color(move || reader_color("reader-overlay-foreground"))
+                                .placeholder_color(move || {
+                                    reader_color("reader-overlay-muted").dark
+                                })
+                                .caret_color(move || reader_dark(theme().primary).dark)
+                                .selection_color(move || {
+                                    reader_dark(theme().primary).dark.opacity(0.32)
+                                })
+                                .focus(|s: StyleRefinement| {
+                                    s.border_color(move || reader_dark(theme().ring))
+                                })
+                                .on_change(move |raw: &str| {
+                                    let digits: String =
+                                        raw.chars().filter(|c| c.is_ascii_digit()).collect();
+                                    store::set_reader_page_jump_draft(digits);
+                                })
+                                .on_submit(move |_: &str| {
+                                    jump_with_draft(&list_submit);
+                                }),
+                        )
+                        .child(
+                            text(move || format!("/ {}", store::reader_image_count()))
+                                .text_xs()
+                                .tabular_nums()
+                                .text_color(move || reader_color("reader-overlay-muted")),
+                        )
+                        .child(
+                            view()
+                                .tooltip(reader_hint_tooltip(move || tr("ReaderJumpConfirm")))
+                                .child(
+                                    button()
+                                        .test_id("reader-page-jump-confirm")
+                                        .on_press(move || {
+                                            jump_with_draft(&list_confirm);
+                                        })
+                                        .accessibility_label(move || {
+                                            Some(tr("ReaderJumpConfirm"))
+                                        })
+                                        .w(px(28.0))
+                                        .h(px(28.0))
+                                        .items_center()
+                                        .justify_center()
+                                        .rounded(px(6.0))
+                                        .bg(move || reader_dark(theme().primary))
+                                        .hover(|s| s.opacity(0.9))
+                                        .transition_transform()
+                                        .duration(move || {
+                                            if reduce_motion() { 0.0 } else { MOTION_FAST_MS }
+                                        })
+                                        .active(|s| {
+                                            s.scale(move || {
+                                                if reduce_motion() { 1.0_f32 } else { 0.95_f32 }
+                                            })
+                                        })
+                                        .focus_visible(reader_focus_ring)
+                                        .child(reader_svg_icon(icons::CHECK, 14.0, move || {
+                                            reader_dark(theme().primary_foreground)
+                                        })),
+                                ),
+                        ),
+                ),
+        )
+}
+
 fn hud_bottom_pill(scroll_list_ref: ElementRef) -> impl IntoElement {
     let list_prev = scroll_list_ref.clone();
+    let list_jump = scroll_list_ref.clone();
     let list_next = scroll_list_ref;
 
     let pill = view()
+        .test_id("reader-hud-bottom")
         .pointer_events(PointerEvents::Auto)
         .flex_row()
         .items_center()
@@ -875,8 +1234,8 @@ fn hud_bottom_pill(scroll_list_ref: ElementRef) -> impl IntoElement {
         .py_1()
         .rounded_full()
         .border_1()
-        .border_color(move || color("reader-overlay-border"))
-        .bg(move || color("reader-overlay"))
+        .border_color(move || reader_color("reader-overlay-border"))
+        .bg(move || reader_color("reader-overlay"))
         .shadow_lg()
         .child(reader_icon_button(
             icons::CHEVRON_LEFT,
@@ -911,25 +1270,7 @@ fn hud_bottom_pill(scroll_list_ref: ElementRef) -> impl IntoElement {
                 }
             },
         ))
-        .child(
-            text(move || {
-                let total = store::reader_image_count();
-                if total == 0 {
-                    return "0 / 0".to_owned();
-                }
-                let p = store::reader_page();
-                if store::reader_is_double() && p + 1 < total {
-                    format!("{}-{} / {total}", p + 1, p + 2)
-                } else {
-                    format!("{} / {total}", p + 1)
-                }
-            })
-            .text_xs()
-            .tabular_nums()
-            .font_weight(FontWeight::MEDIUM)
-            .px_2()
-            .text_color(move || color("reader-overlay-foreground")),
-        )
+        .child(page_jump_popover(list_jump))
         .child(reader_icon_button(
             icons::CHEVRON_RIGHT,
             move || {
@@ -1007,16 +1348,23 @@ pub fn reader_screen(win: WindowRef) -> impl IntoElement {
             };
 
             let win_esc = win.clone();
-            on_key("escape", move |_| {
-                if store::close_reader_popovers() {
-                    return;
-                }
-                if untracked(|| is_window_fullscreen(&win_esc)) {
-                    set_window_fullscreen(&win_esc, false);
-                    return;
-                }
-                store::go_back_from_reader();
-            });
+            on_key_with(
+                "escape",
+                KeyOptions {
+                    when: When::Always,
+                    ..Default::default()
+                },
+                move |_| {
+                    if store::close_reader_popovers() {
+                        return;
+                    }
+                    if untracked(|| is_window_fullscreen(&win_esc)) {
+                        set_window_fullscreen(&win_esc, false);
+                        return;
+                    }
+                    store::go_back_from_reader();
+                },
+            );
 
             let win_f = win.clone();
             on_key("f", move |_| {
@@ -1094,12 +1442,13 @@ pub fn reader_screen(win: WindowRef) -> impl IntoElement {
     let list_for_pill = scroll_list_ref;
 
     view()
+        .test_id("reader-canvas")
         .flex_1()
         .w_full()
         .h_full()
         .relative()
         .overflow_hidden()
-        .bg(move || color("reader-canvas"))
+        .bg(move || reader_color("reader-canvas"))
         .on_layout(move |bounds: &Bounds<Points>| {
             let w = bounds.size.width.0.max(200.0);
             let h = bounds.size.height.0.max(200.0);
@@ -1147,13 +1496,13 @@ pub fn reader_screen(win: WindowRef) -> impl IntoElement {
                             .justify_center()
                             .style_when(|| !reduce_motion(), |s| s.animate_spin())
                             .child(reader_svg_icon(icons::REFRESH, 22.0, move || {
-                                color("reader-overlay-muted")
+                                reader_color("reader-overlay-muted")
                             })),
                     )
                     .child(
                         text(move || tr("LibraryStatusScanning"))
                             .text_xs()
-                            .text_color(move || color("reader-overlay-muted")),
+                            .text_color(move || reader_color("reader-overlay-muted")),
                     )
             })
             .otherwise(move || {
@@ -1167,12 +1516,12 @@ pub fn reader_screen(win: WindowRef) -> impl IntoElement {
                             .gap_3()
                             .on_press(store::toggle_reader_hud)
                             .child(reader_svg_icon(icons::IMAGE, 32.0, move || {
-                                color("reader-overlay-muted")
+                                reader_color("reader-overlay-muted")
                             }))
                             .child(
                                 text(move || tr("ReaderNoImages"))
                                     .text_sm()
-                                    .text_color(move || color("reader-overlay-foreground")),
+                                    .text_color(move || reader_color("reader-overlay-foreground")),
                             )
                     },
                 )

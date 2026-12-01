@@ -39,7 +39,13 @@ pub fn App() -> impl IntoElement {
     bento::shell::desktop_window("Mango", 900.0, 600.0, 48.0, || {
         view()
             .flex_1()
-            .bg(move || theme().background)
+            .bg(move || {
+                if matches!(store::route(), store::Route::Reader { .. }) {
+                    AdaptiveColor::from(bento::ui::color("reader-canvas").dark)
+                } else {
+                    theme().background
+                }
+            })
             .text_color(move || theme().foreground)
             .p_safe_area()
             .child(shell::screen())

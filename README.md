@@ -10,7 +10,7 @@
 基于 **Rust + [NSH](https://github.com/longbridge/nsh) (`0.7.2`) + [Bento](https://github.com/Summe-rsnow/Bento) `v1.4.0`** 构建，纯原生渲染，无 JavaScript 运行时开销。
 
 <p>
-  <a href="https://github.com/Summe-rsnow/Mango/releases"><img src="https://img.shields.io/badge/Version-v1.1.0-10b981?style=flat-square" alt="Version v1.1.0" /></a>
+  <a href="https://github.com/Summe-rsnow/Mango/releases"><img src="https://img.shields.io/badge/Version-v1.1.1-10b981?style=flat-square" alt="Version v1.1.1" /></a>
   <img src="https://img.shields.io/badge/Rust-2024-orange?style=flat-square&logo=rust" alt="Rust 2024" />
   <img src="https://img.shields.io/badge/Platform-Windows-0ea5e9?style=flat-square" alt="Platform Windows" />
   <img src="https://img.shields.io/badge/UI-NSH%20Native-6366f1?style=flat-square" alt="UI NSH Native" />
@@ -42,8 +42,8 @@
   - 展示封面、作者、语言、类型、标签胶囊、简介、章节列表与进度恢复按钮；支持内联编辑或快速编辑弹窗，并通过 `bento::ui::tag_input` 增删标签。
   - 内置**更换封面**弹窗，支持从前 3 话页面中挑选或上传本地图片。
 - **📖 沉浸式阅读器**
-  - 全窗无标题栏沉浸画布，阅读界面始终采用深色沉浸配色（不受外部浅色主题影响）；支持**滚动**（虚拟化垂直长图流）与**翻页**（单页 / 双页跨页，支持从右到左 RTL 日漫方向）。
-  - 支持 4 种适配模式（`宽度` / `高度` / `最佳` / `原图`）、`0.25x–5.0x` 缩放与拖拽平移、点击画布唤醒悬浮 HUD 顶栏与底部页码胶囊（点击页码即可输入页数精准跳页），以及章节目录弹窗与阅读器快捷设置弹窗。
+  - 全窗无边框沉浸画布，阅读界面始终采用深色沉浸配色（不受外部浅色主题影响）；支持**滚动**（虚拟化垂直长图流）与**翻页**（单页 / 双页跨页，支持从右到左 RTL 日漫方向）。
+  - 支持 4 种适配模式（`宽度` / `高度` / `最佳` / `原图`）、`0.25x–5.0x` 缩放与拖拽平移、点击画布唤醒或隐藏悬浮 HUD 顶栏（含可随顶栏一并隐藏的右上角最小化 / 最大化 / 关闭窗口按钮）与底部页码胶囊（点击页码即可输入页数精准跳页），以及章节目录弹窗与阅读器快捷设置弹窗。
   - 完整键盘操作：`ArrowLeft` / `ArrowRight` / `ArrowUp` / `ArrowDown` / `Space` 翻页或滚动，`+` / `-` / `0` 缩放与重置，`F` 切换全屏，`Esc` 关闭弹窗或退出阅读器；进度 500ms 防抖保存并在切换/退出时立即落盘。
 - **🌐 双语界面与原生桌面体验**
   - 原生支持**简体中文 (`zh-CN`) / English (`en-US`)** 即时切换（含关于与更新弹窗、标题栏控件、全页视图及提示文案）与**跟随系统 / 浅色 / 深色**三模式外观。
@@ -78,7 +78,7 @@ Mango/
 │   └── release.yml         # Tag 推送自动构建并发布 GitHub Release 工作流
 ├── assets/                 # 应用图标、品牌矢量标（logo-mark.svg / logo.svg）与托盘图标
 ├── Cargo.toml              # Crate 元信息与依赖（Bento v1.4.0 / NSH 0.7.2 / redb / zip）
-├── nsh.json                # 应用元信息、版本号（1.1.0）、窗口配置与主题声明
+├── nsh.json                # 应用元信息、版本号（1.1.1）、窗口配置与主题声明
 ├── theme.json              # 浅色 / 深色语义色 Token（含 reader-canvas / reader-overlay / star-active）
 ├── DESIGN.md               # 设计规范、布局架构、动效清单与无障碍约定
 ├── src/
@@ -103,11 +103,12 @@ Mango/
 
 | 工具 | 当前版本 | 仓库地址 | 定位与职责 |
 |---|---|---|---|
-| **Bento** | `v1.4.0` | [Summe-rsnow/Bento](https://github.com/Summe-rsnow/Bento) | 共享原生 UI 组件库、统一 24×24 图标库与桌面壳基础设施 |
+| **Bento** | `v1.5.0` | [Summe-rsnow/Bento](https://github.com/Summe-rsnow/Bento) | 共享原生 UI 组件库、统一 24×24 图标库与桌面壳基础设施 |
 | **Wonton** | `v1.5.0` | [Summe-rsnow/Wonton](https://github.com/Summe-rsnow/Wonton) | 专为 Antigravity 打造的进程级独立代理与多账号额度管理工具 |
 | **Sundae** | `v1.3.0` | [Summe-rsnow/Sundae](https://github.com/Summe-rsnow/Sundae) | 专为 Windows Scoop 打造的轻快原生桌面软件包管理器 |
-| **Ramen** | `v1.3.0` | [Summe-rsnow/Ramen](https://github.com/Summe-rsnow/Ramen) | 专为 Windows 打造的极速桌面文件搜索与即时索引检索工具 |
-| **Mango** | `v1.1.0` | [Summe-rsnow/Mango](https://github.com/Summe-rsnow/Mango) | 轻量高性能原生本地漫画阅读器 |
+| **Ramen** | `v1.3.1` | [Summe-rsnow/Ramen](https://github.com/Summe-rsnow/Ramen) | 专为 Windows 打造的极速桌面文件搜索与即时索引检索工具 |
+| **Mango** | `v1.1.1` | [Summe-rsnow/Mango](https://github.com/Summe-rsnow/Mango) | 轻量高性能原生本地漫画阅读器 |
+| **Baozi** | `v1.0.0` | [Summe-rsnow/Baozi](https://github.com/Summe-rsnow/Baozi) | 轻量、原生的 Steam 加速、脚本注入、账号切换与原生挂卡工具 |
 
 ---
 

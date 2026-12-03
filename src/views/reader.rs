@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 use bento::shell::{is_window_fullscreen, set_window_fullscreen, toggle_window_fullscreen};
 use bento::ui::{color, icons, radius, styled_popover, MOTION_FAST_MS, MOTION_INSTANT_MS};
 use nsh_base::{button, input, switch, theme, tooltip, PopoverEvent};
+use nsh_core::desktop::{WindowControl, WindowMode};
 use nsh_core::element::desktop::{title_bar, WindowRef};
 use nsh_core::element::{ImageSrc, IntoTooltip, StyleRefinement};
 use nsh_core::keymap::When;
@@ -915,12 +916,202 @@ fn quick_settings_popover() -> impl IntoElement {
         )
 }
 
+fn is_window_maximized(window: &WindowRef) -> bool {
+    window
+        .state()
+        .is_some_and(|st| st.mode == WindowMode::Maximized)
+}
+
+fn reader_window_control_button<M, L, T>(
+    test_id: &'static str,
+    control: WindowControl,
+    destructive_hover: bool,
+    a11y_label: impl nsh_core::element::IntoProp<Option<SharedString>, M>,
+    tooltip_label: L,
+    win: WindowRef,
+    glyph: impl IntoElement,
+) -> impl IntoElement
+where
+    L: Fn() -> T + 'static,
+    T: Into<SharedString>,
+{
+    let tip = move || -> SharedString { tooltip_label().into() };
+    let inner = view()
+        .w_full()
+        .h_full()
+        .items_center()
+        .justify_center()
+        .window_control(control)
+        .child(glyph);
+
+    let btn = button()
+        .test_id(test_id)
+        .accessibility_label(a11y_label)
+        .w(px(32.0))
+        .h(px(32.0))
+        .rounded(radius)
+        .transition_all()
+        .duration(move || if reduce_motion() { 0.0 } else { MOTION_FAST_MS })
+        .active(|s| s.scale(move || if reduce_motion() { 1.0_f32 } else { 0.95_f32 }))
+        .focus_visible(reader_focus_ring)
+        .hover(move |s| {
+            if destructive_hover {
+                s.bg(move || AdaptiveColor::from(theme().destructive.light))
+            } else {
+                s.bg(move || reader_color("reader-overlay-border"))
+            }
+        })
+        .child(inner);
+
+    // On Windows, pointer clicks on `window_control` views are handled directly by
+    // `WM_NCLBUTTONUP` (including native Snap Layouts on Maximize hover), while
+    // `on_press` enables keyboard Enter/Space and headless activation without
+    // double-firing on mouse clicks.
+    #[cfg(target_os = "windows")]
+    let btn = btn.on_press(move || match control {
+        WindowControl::Minimize => win.minimize(),
+        WindowControl::Maximize => {
+            let maximized = untracked(|| is_window_maximized(&win));
+            win.set_mode(if maximized {
+                WindowMode::Normal
+            } else {
+                WindowMode::Maximized
+            });
+        }
+        WindowControl::Close => win.close(),
+    });
+    #[cfg(not(target_os = "windows"))]
+    let _ = win;
+
+    view()
+        .window_drag(false)
+        .flex_shrink_0()
+        .tooltip(reader_hint_tooltip(tip))
+        .child(btn)
+}
+
+fn reader_window_controls(win: WindowRef) -> impl IntoElement {
+    let win_min = win.clone();
+    let win_max_state = win.clone();
+    let win_max_label = win.clone();
+    let win_max_tip = win.clone();
+    let win_max_btn = win.clone();
+    let win_close = win;
+
+    let min_glyph = view()
+        .w(px(10.0))
+        .h(px(1.5))
+        .rounded_full()
+        .bg(move || reader_color("reader-overlay-foreground"));
+
+    let max_glyph = when(
+        move || is_window_maximized(&win_max_state),
+        || {
+            view()
+                .w(px(10.5))
+                .h(px(10.5))
+                .relative()
+                .child(
+                    view()
+                        .absolute()
+                        .top_0()
+                        .right_0()
+                        .w(px(7.5))
+                        .h(px(7.5))
+                        .rounded(px(1.5))
+                        .border_1()
+                        .border_color(move || reader_color("reader-overlay-foreground")),
+                )
+                .child(
+                    view()
+                        .absolute()
+                        .bottom_0()
+                        .left_0()
+                        .w(px(7.5))
+                        .h(px(7.5))
+                        .rounded(px(1.5))
+                        .border_1()
+                        .border_color(move || reader_color("reader-overlay-foreground"))
+                        .bg(move || reader_color("reader-overlay")),
+                )
+        },
+    )
+    .otherwise(|| {
+        view()
+            .w(px(9.5))
+            .h(px(9.5))
+            .rounded(px(1.5))
+            .border_1()
+            .border_color(move || reader_color("reader-overlay-foreground"))
+    });
+
+    let close_glyph = reader_svg_icon(icons::CLOSE, 14.0, move || {
+        reader_color("reader-overlay-foreground")
+    });
+
+    view()
+        .test_id("reader-window-controls")
+        .window_drag(false)
+        .flex_shrink_0()
+        .flex_row()
+        .items_center()
+        .gap_1()
+        .child(
+            view()
+                .w(px(1.0))
+                .h(px(16.0))
+                .mx_1()
+                .bg(move || reader_color("reader-overlay-border")),
+        )
+        .child(reader_window_control_button(
+            "reader-win-minimize",
+            WindowControl::Minimize,
+            false,
+            move || Some(tr("ReaderWindowMinimize")),
+            move || tr("ReaderWindowMinimize"),
+            win_min,
+            min_glyph,
+        ))
+        .child(reader_window_control_button(
+            "reader-win-maximize",
+            WindowControl::Maximize,
+            false,
+            move || {
+                Some(if is_window_maximized(&win_max_label) {
+                    tr("ReaderWindowRestore")
+                } else {
+                    tr("ReaderWindowMaximize")
+                })
+            },
+            move || {
+                if is_window_maximized(&win_max_tip) {
+                    tr("ReaderWindowRestore")
+                } else {
+                    tr("ReaderWindowMaximize")
+                }
+            },
+            win_max_btn,
+            max_glyph,
+        ))
+        .child(reader_window_control_button(
+            "reader-win-close",
+            WindowControl::Close,
+            true,
+            move || Some(tr("ReaderWindowClose")),
+            move || tr("ReaderWindowClose"),
+            win_close,
+            close_glyph,
+        ))
+}
+
 fn hud_top_bar(win: WindowRef) -> impl IntoElement {
     let win_back = win.clone();
     let win_fs = win.clone();
     let win_fs_icon = win.clone();
     let win_fs_label = win.clone();
     let win_fs_tip = win.clone();
+    let win_ctrl_vis = win.clone();
+    let win_ctrl = win;
 
     let bar = view()
         .test_id("reader-hud-top")
@@ -1021,6 +1212,10 @@ fn hud_top_bar(win: WindowRef) -> impl IntoElement {
                         }
                     },
                     move || toggle_window_fullscreen(&win_fs),
+                ))
+                .child(when(
+                    move || !is_window_fullscreen(&win_ctrl_vis),
+                    move || reader_window_controls(win_ctrl.clone()),
                 )),
         );
 

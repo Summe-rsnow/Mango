@@ -55,7 +55,7 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
 
 ```text
 +------------------------------------------------------------------------------+
-| [logo-mark] Mango [v1.1.0]    [Search...] [Scan] [Select]   [Lang] [S/L/D]   | 48px Hidden Title Bar
+| [logo-mark] Mango [v1.1.1]    [Search...] [Scan] [Select]   [Lang] [S/L/D]   | 48px Hidden Title Bar
 +--------------------+---------------------------------------------------------+
 | Sidebar (208px)    | Active Workspace View (flex_1)                          |
 |  - Library         |   - Library / Favorites: Continue Reading banner,       |
@@ -74,7 +74,7 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
 
 ```text
 +------------------------------------------------------------------------------+
-| [Floating Top Bar (reader-overlay)]  < Back | Chapter v | << >> | Gear | [ ] |
+| [Floating Top Bar (reader-overlay)]  < Back | Chapter v | << >> | Gear | [ ] | - [] X |
 +------------------------------------------------------------------------------+
 |                                                                              |
 |  [Left Nav Zone]             Manga Page Canvas               [Right Nav Zone]|
@@ -91,7 +91,7 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
 
 1. **Title Bar (`48px`, `bento::shell::title_bar_shell`)**
    - Hidden when `Route::Reader` is active so reading uses 100% of the window; visible in Library, Favorites, Detail, and Settings.
-   - Left: `logo-mark.svg` + `Mango` + `v1.1.0` pill via `title_bar_brand_clickable`.
+   - Left: `logo-mark.svg` + `Mango` + `v1.1.1` pill via `title_bar_brand_clickable`.
    - Center: Contextual route title or search input (`search_input_reactive`).
    - Right: Quick locale toggle (`中文` / `EN`) + `bento::shell::title_bar_right_with_theme` (`System / Light / Dark`).
 2. **Sidebar (`208px`, `theme().sidebar`)**
@@ -109,7 +109,8 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
    - Inline Edit panel: Name, Author, Language, Type, `bento::ui::tag_input` for Tags, `textarea` for Summary, Save/Cancel buttons.
    - Virtualized Chapter Grid (`ChapterListItem` 160×200pt cards with thumbnail, title, page count).
 5. **Immersive Reader**
-   - Always renders with the dark palette (`reader_dark(...)` locking `theme()` tokens and `reader-*` tokens to their `.dark` values) regardless of whether the outer application theme is `System`, `Light`, or `Dark` — including canvas, HUD bars, tooltips, segmented controls, switches, Chapter Picker, Quick Settings, and Page Jump popover.
+   - Switches the window to frameless chrome (`WindowFrameStyle::None`) while `Route::Reader` is active (preserving exact visible bounds in normal mode and restoring `WindowFrameStyle::Default` + `48px` hidden title bar upon exit), and renders native-hit-tested (`window_control`) Minimize, Maximize/Restore, and Close buttons inside the floating top HUD bar (hidden in fullscreen). Toggling the reader HUD hides the top-right window controls together with the HUD bar so zero chrome floats over comic pages.
+   - Always renders with the dark palette (`reader_dark(...)` locking `theme()` tokens and `reader-*` tokens to their `.dark` values) regardless of whether the outer application theme is `System`, `Light`, or `Dark` — including canvas, HUD bars, window controls, tooltips, segmented controls, switches, Chapter Picker, Quick Settings, and Page Jump popover.
    - Uses `reader-canvas` background; supports **Scroll** (vertical virtualized strip of pages) and **PageFlip** (Single or Double spread, respecting `RTL` reading direction).
    - Fit modes: `Width`, `Height`, `Best`, `Actual`. Zoom `0.25..=5.0` with pan offsets (`pan_x`, `pan_y`) and reset (`0` key or toolbar reset button).
    - Clicking/double-clicking canvas toggles HUD (`hud_visible`); `styled_popover` hosts Chapter Picker (when >1 chapter), Quick Settings (Mode, Layout, Fit Mode, RTL, Zoom Reset), and **Page Jump** (clicking the center `current / total` pill opens a compact dark numeric input popover anchored above the pill, auto-focused with current page placeholder; Enter or confirm button jumps to `1..=total` clamped cleanly in both Scroll and PageFlip modes, aligning to spread start in Double mode; Escape or clicking outside cancels without exiting Reader or breaking reader shortcuts).
@@ -144,7 +145,7 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
 | **Library / Favorites Grid** | Virtual list row recycling, search & filter updates | Intentionally **no row enter animation** on search/scroll/recycle to keep 1,000+ series scrolling 0-jank | N/A (always instant) | [ ] |
 | **Library Batch Bar** | Batch action bar appear / dismiss | Conditional mount with opacity + 4pt vertical settle (`base`) | Instant show/hide | [ ] |
 | **Series Detail** | Inline edit panel expand / collapse & cover hover overlay | Conditional mount (`base`); cover camera overlay opacity (`instant`) | Instant show/hide | [ ] |
-| **Immersive Reader** | HUD top bar, page pill & edge nav arrows show / hide | Opacity + subtle vertical slide (`base`, ease-in-out) | Instant show/hide | [ ] |
+| **Immersive Reader** | HUD top bar (with top-right window controls), page pill & edge nav arrows show / hide | Opacity + subtle vertical slide (`base`, ease-in-out); window control hover wash (`fast`) + press scale `0.95` | Instant show/hide, no scale | [ ] |
 | **Immersive Reader** | Center page indicator (`current / total`) press & Page Jump popover | Button hover wash (`instant`) + press scale `0.97` (`fast`); `styled_popover` origin-anchored scale (`0.96 -> 1.0`) & fade (`instant`) | Instant wash/show/hide, no scale | [ ] |
 | **Immersive Reader** | Chapter Picker & Quick Settings popovers open / close | `bento::ui::styled_popover` origin-anchored scale (`0.96 -> 1.0`) & fade (`instant`) | Instant show/hide | [ ] |
 | **Immersive Reader** | Zoom (`+`/`-`/Ctrl+Wheel) & drag pan | Direct 1:1 pointer tracking during drag (`pan_x`/`pan_y` set immediately); zoom step transition (`fast`) | Instant zoom step | [ ] |
@@ -158,7 +159,7 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
 ## 5. Accessibility & Keyboard Contract
 
 - Every interactive control uses semantic `bento::ui` wrappers built on `nsh_base` (`button()`, `input()`, `checkbox()`, `switch()`, `menu()`, `popover()`).
-- Every icon-only button (`Refresh`, `Select`, `Back`, `Edit`, `Favorite`, `Prev/Next Chapter`, `Quick Settings`, `Fullscreen`, `Close Dialog`, `Clear Search`, `Zoom In/Out/Reset`, `Jump to Page Confirm`) and the clickable center page indicator (`Jump to page`) carries an explicit `accessibility_label`.
+- Every icon-only button (`Refresh`, `Select`, `Back`, `Edit`, `Favorite`, `Prev/Next Chapter`, `Quick Settings`, `Fullscreen`, `Minimize`, `Maximize/Restore`, `Close Window`, `Close Dialog`, `Clear Search`, `Zoom In/Out/Reset`, `Jump to Page Confirm`) and the clickable center page indicator (`Jump to page`) carries an explicit `accessibility_label`.
 - Status is never conveyed by color alone: reading statuses (`WantToRead` / `Completed` / `OnHold`) pair semantic color with localized text labels in filters, badges, and detail controls.
 - **Global & Reader Keyboard Shortcuts (`on_key`)**:
   - `mod+r`: Refresh / rescan comic library (outside Reader)

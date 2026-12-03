@@ -10,6 +10,9 @@ use bento::shell::{
 };
 use bento::updater::UpdateStatus;
 use nsh_base::{button as base_button, theme};
+use nsh_core::desktop::{
+    TitleBarOptions, TitleBarStyle, WindowAttributes, WindowFrame, WindowFrameStyle, WindowMode,
+};
 use nsh_core::element::desktop::current_window;
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
@@ -30,6 +33,48 @@ pub fn screen() -> impl IntoElement {
 
     // Direct exit on window close (no tray, no confirm dialog).
     bind_close_handler(win.clone(), || CloseBehavior::Exit, || {});
+
+    // Switch to frameless window chrome while in Reader so OS caption buttons
+    // do not remain visible over the comic page when the reader HUD is hidden.
+    {
+        let win_chrome = win.clone();
+        let reader_chrome_active = stored(false);
+        effect(move || {
+            let in_reader = matches!(store::route(), Route::Reader { .. });
+            if in_reader == reader_chrome_active.get() {
+                return;
+            }
+            reader_chrome_active.replace(in_reader);
+
+            let prev_bounds = untracked(|| win_chrome.state())
+                .filter(|st| st.mode == WindowMode::Normal && !st.minimized)
+                .map(|st| st.bounds);
+
+            let mut tb = TitleBarOptions::default();
+            let mut attrs = WindowAttributes::default();
+            if in_reader {
+                tb.style = TitleBarStyle::Default;
+                tb.height = None;
+                attrs.frame = Some(WindowFrameStyle::None);
+            } else {
+                tb.style = TitleBarStyle::Hidden;
+                tb.height = Some(px(48.0));
+                attrs.frame = Some(WindowFrameStyle::Default);
+            }
+            attrs.title_bar = Some(tb);
+            win_chrome.set(attrs);
+
+            if let Some(b) = prev_bounds {
+                win_chrome.set_bounds(WindowFrame {
+                    x: Some(b.origin.x),
+                    y: Some(b.origin.y),
+                    width: Some(b.size.width),
+                    height: Some(b.size.height),
+                    animated: None,
+                });
+            }
+        });
+    }
 
     // Non-reader global shortcuts (auto-cleaned when entering Reader).
     effect(move || {

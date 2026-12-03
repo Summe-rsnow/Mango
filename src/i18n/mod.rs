@@ -136,6 +136,10 @@ fn zh_cn(key: &'static str) -> &'static str {
         "ReaderJumpPageLabel" => "页码",
         "ReaderJumpConfirm" => "跳转",
         "ReaderJumpPlaceholder" => "页码",
+        "ReaderWindowMinimize" => "最小化",
+        "ReaderWindowMaximize" => "最大化",
+        "ReaderWindowRestore" => "还原",
+        "ReaderWindowClose" => "关闭窗口",
 
         "FitModeWidth" => "宽度",
         "FitModeHeight" => "高度",
@@ -282,6 +286,10 @@ fn en_us(key: &'static str) -> &'static str {
         "ReaderJumpPageLabel" => "Page",
         "ReaderJumpConfirm" => "Go",
         "ReaderJumpPlaceholder" => "Page",
+        "ReaderWindowMinimize" => "Minimize",
+        "ReaderWindowMaximize" => "Maximize",
+        "ReaderWindowRestore" => "Restore",
+        "ReaderWindowClose" => "Close Window",
 
         "FitModeWidth" => "Width",
         "FitModeHeight" => "Height",

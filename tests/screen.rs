@@ -1,4 +1,4 @@
-//! End-to-end Headless UI integration tests for Mango 1.1.0.
+//! End-to-end Headless UI integration tests for Mango 1.1.1.
 //!
 //! Covers:
 //! - App shell, title bar, sidebar navigation (`漫画库`, `收藏`, `设置`), About dialog, and theme switching
@@ -742,6 +742,98 @@ fn reader_stays_dark_when_outer_theme_is_light() -> Result<(), String> {
             .and_then(|s| s.background_color),
         Some(0x8ab4_f8ff)
     );
+
+    Ok(())
+}
+
+fn hide_reader_hud(app: &mut Headless) -> Result<(), String> {
+    if app.screen().matches("id:reader-hud-top") != Ok(true) {
+        return Ok(());
+    }
+    let nodes = app.screen().layout_nodes();
+    let mut candidates: Vec<_> = nodes
+        .iter()
+        .filter(|n| {
+            let w = n.bounds.size.width.0;
+            let h = n.bounds.size.height.0;
+            w > 400.0 && h > 100.0
+        })
+        .map(|n| n.id)
+        .collect();
+    candidates.reverse();
+
+    for id in candidates {
+        if app.press(&format!("view:{id}")).is_ok()
+            && app.screen().matches("id:reader-hud-top") != Ok(true)
+        {
+            return Ok(());
+        }
+    }
+    Err("could not hide reader HUD via press on reader canvas".to_owned())
+}
+
+#[test]
+fn reader_window_controls_hide_with_hud_and_localize() -> Result<(), String> {
+    let lib = create_temp_library();
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated(lib.db_path.clone(), Some(root_str))?;
+
+    app.press("id:test-add-root")?;
+    app.wait_for("Beta Archive")?;
+    app.press("label:Beta Archive")?;
+    app.wait_for("Vol 01")?;
+    app.press("label:Vol 01")?;
+    app.wait_for_gone("正在扫描...", Duration::from_secs(3))?;
+    app.wait_for("1 / 4")?;
+
+    // Reader HUD is visible on entry, including custom hideable top-right window controls
+    assert!(app.screen().matches("id:reader-hud-top")?);
+    assert!(app.screen().matches("id:reader-window-controls")?);
+    assert!(app.screen().matches("id:reader-win-minimize")?);
+    assert!(app.screen().matches("id:reader-win-maximize")?);
+    assert!(app.screen().matches("id:reader-win-close")?);
+    assert!(app.screen().matches("label:最小化")?);
+    assert!(app.screen().matches("label:最大化")?);
+    assert!(app.screen().matches("label:关闭窗口")?);
+
+    // Clicking the comic canvas hides both HUD bars AND the top-right window controls
+    hide_reader_hud(&mut app)?;
+    assert!(!app.screen().matches("id:reader-hud-top")?);
+    assert!(!app.screen().matches("id:reader-hud-bottom")?);
+    assert!(!app.screen().matches("id:reader-window-controls")?);
+    assert!(!app.screen().matches("id:reader-win-minimize")?);
+    assert!(!app.screen().matches("id:reader-win-maximize")?);
+    assert!(!app.screen().matches("id:reader-win-close")?);
+
+    // Clicking the comic canvas again reveals HUD bars and top-right window controls
+    reveal_reader_hud(&mut app)?;
+    assert!(app.screen().matches("id:reader-hud-top")?);
+    assert!(app.screen().matches("id:reader-window-controls")?);
+    assert!(app.screen().matches("id:reader-win-close")?);
+
+    // Exit reader, switch to English, re-enter reader and verify English window control labels
+    app.press("label:返回")?;
+    app.wait_for("Vol 01")?;
+    app.press("label:语言")?;
+    app.wait_for("Chapters")?;
+    app.press("label:Vol 01")?;
+    app.wait_for_gone("Scanning...", Duration::from_secs(3))?;
+    app.wait_for("1 / 4")?;
+
+    assert!(app.screen().matches("label:Minimize")?);
+    assert!(app.screen().matches("label:Maximize")?);
+    assert!(app.screen().matches("label:Close Window")?);
+
+    // Also hides cleanly in PageFlip mode
+    app.press("label:Reader Settings")?;
+    app.wait_for("Page Flip")?;
+    app.press("Page Flip")?;
+    app.press_key("escape")?;
+    app.wait_for_gone("Page Flip", Duration::from_secs(2))?;
+    hide_reader_hud(&mut app)?;
+    assert!(!app.screen().matches("id:reader-window-controls")?);
+    reveal_reader_hud(&mut app)?;
+    assert!(app.screen().matches("id:reader-window-controls")?);
 
     Ok(())
 }

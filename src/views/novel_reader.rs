@@ -3,8 +3,6 @@
 //! column spreads, 5 eye-care themes, typography controls, inline illustration lightbox,
 //! Traditional-to-Simplified conversion, and scoped keyboard shortcuts.
 
-use std::time::Duration;
-
 use bento::shell::{is_window_fullscreen, set_window_fullscreen, toggle_window_fullscreen};
 use bento::ui::{
     color, focus_ring, icons, radius, styled_popover, MOTION_BASE_MS, MOTION_FAST_MS,
@@ -236,12 +234,9 @@ fn hud_seg_item(
 }
 
 #[derive(Clone, PartialEq)]
-struct PrevSpreadSnapshot {
+struct SpreadSnapshot {
     left: NovelPageSlice,
     right: Option<NovelPageSlice>,
-    /// `+1` when flipping forward (outgoing page on top in Cover mode),
-    /// `-1` when flipping backward (incoming page on top in Cover mode).
-    dir: i32,
 }
 
 /// Immersive novel reader screen with page-flip animations.
@@ -250,12 +245,15 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
     let page_idx = signal(0usize);
     let lightbox_src = signal(Option::<String>::None);
 
-    // Compositor-driven animated values for page-flip transitions
+    // Persistently mounted compositor-driven animated values for page-flip transitions
     let curr_x = animated_value(0.0);
     let curr_opacity = animated_value(1.0);
     let prev_x = animated_value(0.0);
     let prev_opacity = animated_value(0.0);
-    let prev_snapshot = signal(Option::<PrevSpreadSnapshot>::None);
+    let cover_out_x = animated_value(-10_000.0);
+    let cover_out_opacity = animated_value(0.0);
+    let prev_under_snap = signal(Option::<SpreadSnapshot>::None);
+    let prev_over_snap = signal(Option::<SpreadSnapshot>::None);
     let anim_seq = signal(0u64);
 
     let effective_blocks = computed(|| {
@@ -309,6 +307,8 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
         let curr_opacity = curr_opacity.clone();
         let prev_x = prev_x.clone();
         let prev_opacity = prev_opacity.clone();
+        let cover_out_x = cover_out_x.clone();
+        let cover_out_opacity = cover_out_opacity.clone();
         move |dir: i32| {
             let list = pages.get_untracked();
             if list.is_empty() {
@@ -350,77 +350,105 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
             }
 
             let mode = store::settings().novel_page_mode;
-            let instant = untracked(reduce_motion) || mode == NovelPageMode::Scroll;
+            let instant = mode == NovelPageMode::Scroll;
             let (vw, _) = viewport_size.get_untracked();
             let dist = vw.max(360.0);
 
             if instant {
-                prev_snapshot.set(None);
+                prev_under_snap.set(None);
+                prev_over_snap.set(None);
                 curr_x.set(0.0);
                 curr_opacity.set(1.0);
                 prev_x.set(0.0);
                 prev_opacity.set(0.0);
+                cover_out_x.set(-10_000.0);
+                cover_out_opacity.set(0.0);
                 return;
             }
 
-            if let Some(left) = old_left {
-                prev_snapshot.set(Some(PrevSpreadSnapshot {
-                    left,
-                    right: old_right,
-                    dir,
-                }));
-            }
-
+            let snap = old_left.map(|left| SpreadSnapshot {
+                left,
+                right: old_right,
+            });
             let d = dir as f32;
-            match mode {
+
+            let anim_end = match mode {
                 NovelPageMode::Slide => {
+                    prev_over_snap.set(None);
+                    cover_out_x.set(-10_000.0);
+                    cover_out_opacity.set(0.0);
+
+                    prev_under_snap.set(snap);
                     prev_x.set(0.0);
                     prev_opacity.set(1.0);
-                    prev_x.timing(-d * dist, MOTION_BASE_MS, Easing::EaseOut);
+                    let _ = prev_x.timing(-d * dist, MOTION_BASE_MS, Easing::EaseOut);
 
                     curr_x.set(d * dist);
                     curr_opacity.set(1.0);
-                    curr_x.timing(0.0, MOTION_BASE_MS, Easing::EaseOut);
+                    Some(curr_x.timing(0.0, MOTION_BASE_MS, Easing::EaseOut))
                 }
                 NovelPageMode::Cover => {
                     if dir > 0 {
-                        // Outgoing top page slides away to the left, exposing incoming page underneath
+                        // Forward Cover: incoming sits below at x=0, outgoing peels off on top to the left
+                        prev_under_snap.set(None);
+                        prev_opacity.set(0.0);
+
                         curr_x.set(0.0);
                         curr_opacity.set(1.0);
-                        prev_x.set(0.0);
-                        prev_opacity.set(1.0);
-                        prev_x.timing(-dist, 260.0, Easing::EaseOut);
+
+                        prev_over_snap.set(snap);
+                        cover_out_x.set(0.0);
+                        cover_out_opacity.set(1.0);
+                        Some(cover_out_x.timing(-dist, 260.0, Easing::EaseOut))
                     } else {
-                        // Incoming previous page slides in from the left over current page
+                        // Backward Cover: outgoing sits below at x=0, incoming slides in from the left on top
+                        prev_over_snap.set(None);
+                        cover_out_x.set(-10_000.0);
+                        cover_out_opacity.set(0.0);
+
+                        prev_under_snap.set(snap);
                         prev_x.set(0.0);
                         prev_opacity.set(1.0);
+
                         curr_x.set(-dist);
                         curr_opacity.set(1.0);
-                        curr_x.timing(0.0, 260.0, Easing::EaseOut);
+                        Some(curr_x.timing(0.0, 260.0, Easing::EaseOut))
                     }
                 }
                 NovelPageMode::Fade => {
+                    prev_over_snap.set(None);
+                    cover_out_x.set(-10_000.0);
+                    cover_out_opacity.set(0.0);
+
+                    prev_under_snap.set(snap);
                     prev_x.set(0.0);
                     prev_opacity.set(1.0);
-                    prev_opacity.timing(0.0, 200.0, Easing::EaseOut);
+                    let _ = prev_opacity.timing(0.0, 220.0, Easing::EaseOut);
 
                     curr_x.set(0.0);
                     curr_opacity.set(0.0);
-                    curr_opacity.timing(1.0, 200.0, Easing::EaseOut);
+                    Some(curr_opacity.timing(1.0, 220.0, Easing::EaseOut))
                 }
-                NovelPageMode::Scroll => {}
-            }
+                NovelPageMode::Scroll => None,
+            };
 
             let seq = anim_seq.get_untracked().wrapping_add(1);
             anim_seq.set(seq);
             let prev_opacity_cleanup = prev_opacity.clone();
-            spawn(async move {
-                let _ = blocking(|| std::thread::sleep(Duration::from_millis(280))).await;
-                if anim_seq.get_untracked() == seq {
-                    prev_opacity_cleanup.set(0.0);
-                    prev_snapshot.set(None);
-                }
-            });
+            let cover_out_x_cleanup = cover_out_x.clone();
+            let cover_out_opacity_cleanup = cover_out_opacity.clone();
+            if let Some(end) = anim_end {
+                spawn(async move {
+                    let _ = end.await;
+                    if anim_seq.get_untracked() == seq {
+                        prev_opacity_cleanup.set(0.0);
+                        prev_under_snap.set(None);
+                        cover_out_opacity_cleanup.set(0.0);
+                        cover_out_x_cleanup.set(-10_000.0);
+                        prev_over_snap.set(None);
+                    }
+                });
+            }
         }
     };
 
@@ -546,6 +574,8 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
                 let curr_opacity = curr_opacity.clone();
                 let prev_x = prev_x.clone();
                 let prev_opacity = prev_opacity.clone();
+                let cover_out_x = cover_out_x.clone();
+                let cover_out_opacity = cover_out_opacity.clone();
                 let flip_p_zone = flip_prev_btn.clone();
                 let flip_n_zone = flip_next_btn.clone();
 
@@ -569,6 +599,8 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
                     let curr_opacity = curr_opacity.clone();
                     let prev_x = prev_x.clone();
                     let prev_opacity = prev_opacity.clone();
+                    let cover_out_x = cover_out_x.clone();
+                    let cover_out_opacity = cover_out_opacity.clone();
                     let flip_p_zone = flip_p_zone.clone();
                     let flip_n_zone = flip_n_zone.clone();
 
@@ -580,11 +612,14 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
                             pages,
                             page_idx,
                             effective_columns,
-                            prev_snapshot,
+                            prev_under_snap,
+                            prev_over_snap,
                             curr_x.clone(),
                             curr_opacity.clone(),
                             prev_x.clone(),
                             prev_opacity.clone(),
+                            cover_out_x.clone(),
+                            cover_out_opacity.clone(),
                             lightbox_src,
                             flip_p_zone.clone(),
                             flip_n_zone.clone(),
@@ -615,7 +650,6 @@ fn novel_scroll_surface(
                 .child(
                     view()
                         .w_full()
-                        .max_w(px(780.0))
                         .px(move || px(store::settings().novel_padding as f32))
                         .gap_3()
                         .child(dynamic(move || {
@@ -646,62 +680,18 @@ fn novel_paginated_surface(
     pages: Memo<Vec<NovelPageSlice>>,
     page_idx: Signal<usize>,
     columns: Memo<NovelColumns>,
-    prev_snapshot: Signal<Option<PrevSpreadSnapshot>>,
+    prev_under_snap: Signal<Option<SpreadSnapshot>>,
+    prev_over_snap: Signal<Option<SpreadSnapshot>>,
     curr_x: AnimatedValue,
     curr_opacity: AnimatedValue,
     prev_x: AnimatedValue,
     prev_opacity: AnimatedValue,
+    cover_out_x: AnimatedValue,
+    cover_out_opacity: AnimatedValue,
     lightbox_src: Signal<Option<String>>,
     flip_prev: impl Fn(i32) + Clone + 'static,
     flip_next: impl Fn(i32) + Clone + 'static,
 ) -> impl IntoElement {
-    let curr_layer = move |with_shadow: bool| {
-        let cx = curr_x.clone();
-        let co = curr_opacity.clone();
-        view()
-            .absolute()
-            .inset_0()
-            .bg(novel_bg)
-            .bind_translate_x(&cx)
-            .bind_opacity(&co)
-            .when(with_shadow, |v| v.shadow_lg())
-            .child(dynamic(move || {
-                let list = pages.get();
-                let idx = page_idx.get();
-                let cols = columns.get();
-                let left = list.get(idx).cloned();
-                let right = if cols == NovelColumns::Double {
-                    list.get(idx + 1).cloned()
-                } else {
-                    None
-                };
-                render_spread_sheet(left, right, cols, lightbox_src)
-            }))
-    };
-
-    let prev_layer = move |snap: PrevSpreadSnapshot, with_shadow: bool| {
-        let px_val = prev_x.clone();
-        let po_val = prev_opacity.clone();
-        let cols = if snap.right.is_some() {
-            NovelColumns::Double
-        } else {
-            NovelColumns::Single
-        };
-        view()
-            .absolute()
-            .inset_0()
-            .bg(novel_bg)
-            .bind_translate_x(&px_val)
-            .bind_opacity(&po_val)
-            .when(with_shadow, |v| v.shadow_lg())
-            .child(render_spread_sheet(
-                Some(snap.left),
-                snap.right,
-                cols,
-                lightbox_src,
-            ))
-    };
-
     let fp_left = flip_prev.clone();
     let fn_right = flip_next.clone();
 
@@ -710,35 +700,70 @@ fn novel_paginated_surface(
         .h_full()
         .relative()
         .overflow_hidden()
-        .child(dynamic(move || {
-            let snap = prev_snapshot.get();
-            let mode = store::settings().novel_page_mode;
-            let mut stage = view().absolute().inset_0();
-            match snap {
-                Some(s) if mode == NovelPageMode::Cover && s.dir > 0 => {
-                    // Forward Cover: incoming sits below, outgoing peels off on top with shadow
-                    stage = stage
-                        .child(curr_layer(false))
-                        .child(prev_layer(s, true));
-                }
-                Some(s) if mode == NovelPageMode::Cover && s.dir < 0 => {
-                    // Backward Cover: outgoing sits below, incoming slides in on top with shadow
-                    stage = stage
-                        .child(prev_layer(s, false))
-                        .child(curr_layer(true));
-                }
-                Some(s) => {
-                    // Slide or Fade: both animate side by side / cross-fade
-                    stage = stage
-                        .child(prev_layer(s, false))
-                        .child(curr_layer(false));
-                }
-                None => {
-                    stage = stage.child(curr_layer(false));
-                }
-            }
-            stage
-        }))
+        // Layer 1 (persistent): outgoing spread underneath (Slide, Fade, Cover backward)
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .bg(novel_bg)
+                .bind_translate_x(&prev_x)
+                .bind_opacity(&prev_opacity)
+                .child(dynamic(move || {
+                    let Some(snap) = prev_under_snap.get() else {
+                        return view().into_element();
+                    };
+                    let cols = if snap.right.is_some() {
+                        NovelColumns::Double
+                    } else {
+                        NovelColumns::Single
+                    };
+                    render_spread_sheet(Some(snap.left), snap.right, cols, lightbox_src)
+                        .into_element()
+                })),
+        )
+        // Layer 2 (persistent): current active spread
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .bg(novel_bg)
+                .bind_translate_x(&curr_x)
+                .bind_opacity(&curr_opacity)
+                .child(dynamic(move || {
+                    let list = pages.get();
+                    let idx = page_idx.get();
+                    let cols = columns.get();
+                    let left = list.get(idx).cloned();
+                    let right = if cols == NovelColumns::Double {
+                        list.get(idx + 1).cloned()
+                    } else {
+                        None
+                    };
+                    render_spread_sheet(left, right, cols, lightbox_src)
+                })),
+        )
+        // Layer 3 (persistent): outgoing spread on top with spine shadow (Cover forward)
+        .child(
+            view()
+                .absolute()
+                .inset_0()
+                .bg(novel_bg)
+                .shadow_lg()
+                .bind_translate_x(&cover_out_x)
+                .bind_opacity(&cover_out_opacity)
+                .child(dynamic(move || {
+                    let Some(snap) = prev_over_snap.get() else {
+                        return view().into_element();
+                    };
+                    let cols = if snap.right.is_some() {
+                        NovelColumns::Double
+                    } else {
+                        NovelColumns::Single
+                    };
+                    render_spread_sheet(Some(snap.left), snap.right, cols, lightbox_src)
+                        .into_element()
+                })),
+        )
         // Invisible pointer hit zones: Left 22% = Prev, Center 56% = Toggle HUD, Right 22% = Next
         .child(
             view()
@@ -789,14 +814,12 @@ fn render_spread_sheet(
             NovelColumns::Single => view()
                 .flex_1()
                 .w_full()
-                .max_w(px(820.0))
                 .h_full()
                 .child(render_single_slice(left, lightbox_src))
                 .into_element(),
             NovelColumns::Double => view()
                 .flex_1()
                 .w_full()
-                .max_w(px(1160.0))
                 .h_full()
                 .flex_row()
                 .gap(px(28.0))
@@ -1354,8 +1377,8 @@ fn novel_settings_popover() -> impl IntoElement {
             .child(stepper_row(
                 "NovelPadding",
                 || format!("{}px", store::settings().novel_padding),
-                || store::set_novel_padding(store::settings().novel_padding.saturating_sub(8)),
-                || store::set_novel_padding(store::settings().novel_padding + 8),
+                || store::set_novel_padding(store::settings().novel_padding.saturating_sub(16)),
+                || store::set_novel_padding(store::settings().novel_padding + 16),
             ))
             // Traditional -> Simplified switch
             .child(

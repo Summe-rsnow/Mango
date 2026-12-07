@@ -224,6 +224,8 @@ fn zh_cn(key: &'static str) -> &'static str {
         "NovelEmptyChapter" => "当前章节暂无正文内容",
         "NovelTapToClose" => "点击任意处或按 Esc 关闭插图预览",
         "NovelLoading" => "正在加载章节...",
+        "NovelReading" => "正在阅读",
+        "NovelIllustration" => "插图",
         _ => key,
     }
 }
@@ -398,6 +400,8 @@ fn en_us(key: &'static str) -> &'static str {
         "NovelEmptyChapter" => "No text content in this chapter",
         "NovelTapToClose" => "Click anywhere or press Esc to close preview",
         "NovelLoading" => "Loading chapter...",
+        "NovelReading" => "Reading",
+        "NovelIllustration" => "Illustration",
         "AppTagline" => "Lightweight, high-performance native local comic reader",
         _ => key,
     }
@@ -450,6 +454,45 @@ pub fn chapters_count(locale: Locale, count: usize) -> String {
         Locale::ZhCn => format!("{count} 话"),
         Locale::EnUs => format!("{count} ch"),
     }
+}
+
+pub fn novel_chapters_count(locale: Locale, count: usize) -> String {
+    match locale {
+        Locale::ZhCn => format!("{count} 章"),
+        Locale::EnUs => format!("{count} ch"),
+    }
+}
+
+pub fn novel_char_count(locale: Locale, count: u32) -> String {
+    if count == 0 {
+        return t(locale, "NovelIllustration").to_owned();
+    }
+    match locale {
+        Locale::ZhCn => {
+            if count >= 10_000 {
+                format!("{:.1} 万字", count as f64 / 10_000.0)
+            } else if count >= 1_000 {
+                format!("{:.1} 千字", count as f64 / 1_000.0)
+            } else {
+                format!("{count} 字")
+            }
+        }
+        Locale::EnUs => {
+            if count >= 1_000 {
+                format!("{:.1}k chars", count as f64 / 1_000.0)
+            } else {
+                format!("{count} chars")
+            }
+        }
+    }
+}
+
+pub fn novel_progress(char_offset: usize, total_chars: usize) -> Option<String> {
+    if total_chars == 0 || char_offset == 0 {
+        return None;
+    }
+    let pct = ((char_offset.saturating_mul(100)) / total_chars).clamp(1, 100);
+    Some(format!("{pct}%"))
 }
 
 pub fn pages_count(locale: Locale, count: u32) -> String {
@@ -506,5 +549,15 @@ mod tests {
             t(Locale::EnUs, "AppTagline"),
             "Lightweight, high-performance native local comic reader"
         );
+        assert_eq!(novel_chapters_count(Locale::ZhCn, 52), "52 章");
+        assert_eq!(novel_chapters_count(Locale::EnUs, 52), "52 ch");
+        assert_eq!(novel_char_count(Locale::ZhCn, 0), "插图");
+        assert_eq!(novel_char_count(Locale::ZhCn, 850), "850 字");
+        assert_eq!(novel_char_count(Locale::ZhCn, 3200), "3.2 千字");
+        assert_eq!(novel_char_count(Locale::ZhCn, 15000), "1.5 万字");
+        assert_eq!(novel_char_count(Locale::EnUs, 0), "Illustration");
+        assert_eq!(novel_char_count(Locale::EnUs, 2400), "2.4k chars");
+        assert_eq!(novel_progress(0, 1000), None);
+        assert_eq!(novel_progress(420, 1000), Some("42%".to_owned()));
     }
 }

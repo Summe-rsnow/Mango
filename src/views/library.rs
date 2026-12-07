@@ -7,7 +7,7 @@ use nsh_base::{button as base_button, theme};
 use nsh_core::element::desktop::current_window;
 use nsh_core::prelude::*;
 
-use crate::db::models::{ReadingStatus, SeriesSummary, SortKey};
+use crate::db::models::{MediaKind, ReadingStatus, SeriesSummary, SortKey};
 use crate::i18n;
 use crate::store::{self, LibraryFilter, Route};
 use crate::ui::{
@@ -208,15 +208,28 @@ fn continue_reading_banner(is_favorites: bool) -> impl IntoElement {
                                         info_memo
                                             .with(|i| {
                                                 i.as_ref().map(|x| {
-                                                    let progress = i18n::page_progress(
-                                                        store::locale(),
-                                                        x.page_index as usize + 1,
-                                                        x.image_count.max(1) as usize,
-                                                    );
-                                                    if x.chapter_name.is_empty() {
-                                                        progress
+                                                    if x.media_kind == MediaKind::Novel {
+                                                        match i18n::novel_progress(
+                                                            x.page_index as usize,
+                                                            x.image_count as usize,
+                                                        ) {
+                                                            Some(pct) if !x.chapter_name.is_empty() => {
+                                                                format!("{} · {pct}", x.chapter_name)
+                                                            }
+                                                            Some(pct) => pct,
+                                                            None => x.chapter_name.clone(),
+                                                        }
                                                     } else {
-                                                        format!("{} · {progress}", x.chapter_name)
+                                                        let progress = i18n::page_progress(
+                                                            store::locale(),
+                                                            x.page_index as usize + 1,
+                                                            x.image_count.max(1) as usize,
+                                                        );
+                                                        if x.chapter_name.is_empty() {
+                                                            progress
+                                                        } else {
+                                                            format!("{} · {progress}", x.chapter_name)
+                                                        }
                                                     }
                                                 })
                                             })
@@ -549,10 +562,16 @@ fn series_virtual_grid(
                                 ))
                                 .child(
                                     text(move || {
-                                        let ch = item.with(|s| {
-                                            s.as_ref().map_or(0, |x| x.chapter_count)
+                                        let (ch, is_novel) = item.with(|s| {
+                                            s.as_ref().map_or((0, false), |x| {
+                                                (x.chapter_count, x.media_kind == MediaKind::Novel)
+                                            })
                                         });
-                                        i18n::chapters_count(store::locale(), ch)
+                                        if is_novel {
+                                            i18n::novel_chapters_count(store::locale(), ch)
+                                        } else {
+                                            i18n::chapters_count(store::locale(), ch)
+                                        }
                                     })
                                     .text_xs()
                                     .tabular_nums()

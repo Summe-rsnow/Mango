@@ -837,3 +837,31 @@ fn reader_window_controls_hide_with_hud_and_localize() -> Result<(), String> {
 
     Ok(())
 }
+
+#[test]
+fn novel_detail_renders_chapter_list_and_char_counts() -> Result<(), String> {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let db_path = dir.path().join("mango.redb");
+    let root_dir = dir.path().join("novels");
+    std::fs::create_dir_all(&root_dir).expect("create novels root");
+
+    let sample_txt = "序章 起始\n这是序章的正文内容，用于测试小说章节列表。\n第一章 启程\n踏上新的旅途。";
+    std::fs::write(root_dir.join("测试轻小说.txt"), sample_txt).unwrap();
+
+    let root_str = root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated(db_path, Some(root_str))?;
+
+    app.press("id:test-add-root")?;
+    app.wait_for("测试轻小说")?;
+    assert!(app.screen().matches("text:2 章")?);
+
+    app.press("label:测试轻小说")?;
+    app.wait_for("序章 起始")?;
+    assert!(app.screen().matches("text:第一章 启程")?);
+    assert!(app.screen().matches("text:2 章")?);
+    // Novel detail should show character counts ("字") rather than comic page counts ("1 页")
+    assert!(!app.screen().matches("text:1 页")?);
+    assert!(!app.screen().matches("text:2 话")?);
+
+    Ok(())
+}

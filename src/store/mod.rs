@@ -64,6 +64,7 @@ pub struct ContinueReadingInfo {
     pub chapter_name: String,
     pub page_index: u32,
     pub image_count: u32,
+    pub media_kind: MediaKind,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -457,6 +458,7 @@ fn build_continue_info(db: &Database, series_path: &str) -> Option<ContinueReadi
         chapter_name: ch.map(|c| c.name.clone()).unwrap_or_default(),
         page_index: prog.page_index,
         image_count: ch.map(|c| c.image_count).unwrap_or(0),
+        media_kind: rec.media_kind,
     })
 }
 
@@ -1913,7 +1915,7 @@ pub fn set_novel_line_height_pct(pct: u32) {
 }
 
 pub fn set_novel_padding(pad: u32) {
-    update_settings_and_persist(|s| s.novel_padding = pad.clamp(16, 120));
+    update_settings_and_persist(|s| s.novel_padding = pad.clamp(16, 320));
 }
 
 pub fn set_novel_convert_sc(enabled: bool) {

@@ -386,19 +386,22 @@ fn strip_html_tags(s: &str) -> String {
 
 fn parse_ncx_titles(ncx_xml: &str, ncx_dir: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
-    let np_re = Regex::new(r"(?is)<navPoint\b[^>]*>(.*?)</navPoint>").expect("valid ncx regex");
-    let text_re = Regex::new(r"(?is)<text\b[^>]*>(.*?)</text>").expect("valid text regex");
+    // Match `<navLabel>...<text>...</text>...</navLabel>` followed by `<content ...>` directly,
+    // which handles nested `<navPoint>` hierarchies without cross-matching outer/inner points.
+    let pair_re = Regex::new(
+        r"(?is)<navLabel\b[^>]*>.*?<text\b[^>]*>(.*?)</text>.*?</navLabel>\s*<content\b[^>]*>",
+    )
+    .expect("valid ncx regex");
     let content_re = Regex::new(r"(?is)<content\b[^>]*>").expect("valid content regex");
 
-    for caps in np_re.captures_iter(ncx_xml) {
-        let block = caps.get(1).map(|m| m.as_str()).unwrap_or("");
-        let title = text_re
-            .captures(block)
-            .and_then(|c| c.get(1))
+    for caps in pair_re.captures_iter(ncx_xml) {
+        let full = caps.get(0).map(|m| m.as_str()).unwrap_or("");
+        let title = caps
+            .get(1)
             .map(|m| strip_html_tags(m.as_str()).trim().to_owned())
             .filter(|s| !s.is_empty());
         let src = content_re
-            .captures(block)
+            .captures(full)
             .and_then(|c| c.get(0))
             .and_then(|m| extract_attr(m.as_str(), "src"));
         if let (Some(t), Some(s)) = (title, src) {
@@ -411,8 +414,18 @@ fn parse_ncx_titles(ncx_xml: &str, ncx_dir: &str) -> HashMap<String, String> {
 
 fn parse_nav_titles(nav_xhtml: &str, nav_dir: &str) -> HashMap<String, String> {
     let mut map = HashMap::new();
+    // Prefer the `<nav epub:type="toc">` section when present so landmarks/page-list don't pollute TOC titles.
+    let toc_nav_re =
+        Regex::new(r#"(?is)<nav\b[^>]*epub:type\s*=\s*(?:"[^"]*\btoc\b[^"]*"|'[^']*\btoc\b[^']*')[^>]*>(.*?)</nav>"#)
+            .expect("valid nav toc regex");
+    let scope = toc_nav_re
+        .captures(nav_xhtml)
+        .and_then(|c| c.get(1))
+        .map(|m| m.as_str())
+        .unwrap_or(nav_xhtml);
+
     let a_re = Regex::new(r"(?is)<a\b([^>]*)>(.*?)</a>").expect("valid nav a regex");
-    for caps in a_re.captures_iter(nav_xhtml) {
+    for caps in a_re.captures_iter(scope) {
         let attrs = caps.get(1).map(|m| m.as_str()).unwrap_or("");
         let inner = caps.get(2).map(|m| m.as_str()).unwrap_or("");
         if let Some(href) = extract_attr(attrs, "href") {
@@ -424,6 +437,69 @@ fn parse_nav_titles(nav_xhtml: &str, nav_dir: &str) -> HashMap<String, String> {
         }
     }
     map
+}
+
+/// Returns `true` when an XHTML `<title>` is a generic placeholder or raw filename rather than a real chapter title.
+fn is_generic_epub_title(title: &str, href: &str) -> bool {
+    let t = title.trim();
+    if t.is_empty() || t.chars().count() > 80 {
+        return true;
+    }
+    let lower = t.to_ascii_lowercase();
+    if matches!(
+        lower.as_str(),
+        "unknown" | "untitled" | "无标题" | "index" | "toc" | "contents" | "text" | "body"
+    ) {
+        return true;
+    }
+    // Reject bare file stems like `Section0006`, `chapter_01`, `part0001`, `split_001`, `p-001`
+    let stem = Path::new(href)
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if !stem.is_empty() && lower == stem {
+        return true;
+    }
+    let generic_re =
+        Regex::new(r"(?i)^(?:section|part|split|page|file|text|xhtml|html|ch|chap|c|p)[_\-\s]*\d+$")
+            .expect("valid generic title regex");
+    generic_re.is_match(t)
+}
+
+/// Extracts a human-readable chapter title from parsed XHTML blocks or `<head><title>`.
+fn infer_epub_chapter_title(
+    xhtml: &str,
+    href: &str,
+    blocks: &[NovelBlock],
+    heading_re: &Regex,
+) -> Option<String> {
+    // 1. First non-empty heading (`<h1>`..`<h4>`)
+    for block in blocks.iter().take(4) {
+        if let NovelBlock::Heading { text, .. } = block {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() && trimmed.chars().count() <= 80 && !is_generic_epub_title(trimmed, href) {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    // 2. First short paragraph matching common chapter heading patterns (e.g. `<p class="title">第一章 ...</p>`)
+    for block in blocks.iter().take(3) {
+        if let NovelBlock::Paragraph { text, .. } = block {
+            let trimmed = text.trim();
+            if !trimmed.is_empty() && trimmed.chars().count() <= 64 && heading_re.is_match(trimmed) {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    // 3. Meaningful `<title>` in `<head>`
+    if let Some(head_title) = extract_tag_text(xhtml, "title") {
+        let trimmed = head_title.trim();
+        if !is_generic_epub_title(trimmed, href) {
+            return Some(trimmed.to_owned());
+        }
+    }
+    None
 }
 
 /// Scans an `.epub` archive into a [`ScannedNovel`] (metadata, cover, and spine chapters).
@@ -529,29 +605,126 @@ pub fn scan_epub_file(epub_path: &str) -> Option<ScannedNovel> {
         }
     }
 
+    // Build case-insensitive fallback index for TOC titles
+    let toc_titles_lower: HashMap<String, String> = toc_titles
+        .iter()
+        .map(|(k, v)| (k.to_ascii_lowercase(), v.clone()))
+        .collect();
+
     // Parse spine itemrefs
     let itemref_re = Regex::new(r"(?is)<itemref\b[^>]*>").ok()?;
+    let heading_re = chapter_heading_regex();
     let mut chapters: Vec<ChapterSummary> = Vec::new();
+    let mut last_is_text = false;
+    let mut illus_count: usize = 0;
+
     for (idx, caps) in itemref_re.captures_iter(&opf).enumerate() {
         let tag = caps.get(0).map(|m| m.as_str()).unwrap_or("");
+        if extract_attr(tag, "linear")
+            .as_deref()
+            .is_some_and(|v| v.eq_ignore_ascii_case("no"))
+        {
+            continue;
+        }
         let Some(idref) = extract_attr(tag, "idref") else {
             continue;
         };
         let Some((href, media_type, _)) = manifest.get(&idref) else {
             continue;
         };
-        if !media_type.contains("html") && !href.ends_with(".xhtml") && !href.ends_with(".html") && !href.ends_with(".htm") {
+        let href_lower = href.to_ascii_lowercase();
+        if !media_type.contains("html")
+            && !href_lower.ends_with(".xhtml")
+            && !href_lower.ends_with(".html")
+            && !href_lower.ends_with(".htm")
+        {
             continue;
         }
-        let ch_title = toc_titles
+
+        let toc_title = toc_titles
             .get(href)
-            .cloned()
-            .unwrap_or_else(|| format!("Section {}", idx + 1));
+            .or_else(|| toc_titles_lower.get(&href_lower))
+            .cloned();
+
+        // Inspect chapter XHTML to compute character count, detect pure illustration pages,
+        // skip empty spacer pages, and infer missing chapter titles.
+        let xhtml_opt = zip_read_string(&mut zip, href);
+        let blocks = xhtml_opt
+            .as_deref()
+            .map(|x| parse_epub_xhtml(x, epub_path, href))
+            .unwrap_or_default();
+        let char_count: usize = blocks
+            .iter()
+            .map(|b| match b {
+                NovelBlock::Heading { text, .. } | NovelBlock::Paragraph { text, .. } => {
+                    text.chars().count()
+                }
+                NovelBlock::Illustration { .. } => 0,
+            })
+            .sum();
+        let has_illustrations = blocks
+            .iter()
+            .any(|b| matches!(b, NovelBlock::Illustration { .. }));
+
+        // Skip completely empty non-TOC spacer spine items
+        if toc_title.is_none() && char_count == 0 && !has_illustrations {
+            continue;
+        }
+
+        // Non-TOC text spine items that share the same title as the previous chapter
+        // (e.g. a short chapter divider/title-card followed by the chapter body) or have
+        // no independent heading (split HTML continuations) merge into the previous chapter.
+        if toc_title.is_none() && char_count > 0 {
+            let inferred = xhtml_opt
+                .as_deref()
+                .and_then(|x| infer_epub_chapter_title(x, href, &blocks, &heading_re));
+            let should_merge = last_is_text
+                && chapters.last().is_some_and(|prev| match inferred.as_deref() {
+                    Some(t) => t.eq_ignore_ascii_case(prev.name.trim()),
+                    None => true,
+                });
+            if should_merge {
+                if let Some(prev) = chapters.last_mut() {
+                    prev.path.push('|');
+                    prev.path.push_str(href);
+                    prev.image_count = prev
+                        .image_count
+                        .saturating_add(char_count.min(u32::MAX as usize) as u32);
+                }
+                continue;
+            }
+            let ch_title = inferred.unwrap_or_else(|| format!("第 {} 节", chapters.len() + 1));
+            last_is_text = true;
+            chapters.push(ChapterSummary {
+                name: ch_title,
+                path: format!("{epub_path}::epub::{idx}::{href}"),
+                images: Vec::new(),
+                image_count: char_count.min(u32::MAX as usize) as u32,
+            });
+            continue;
+        }
+
+        let ch_title = if let Some(t) = toc_title {
+            last_is_text = char_count > 0;
+            t
+        } else if char_count == 0 && has_illustrations {
+            last_is_text = false;
+            if chapters.is_empty() && href_lower.contains("cover") {
+                "封面".to_owned()
+            } else {
+                illus_count += 1;
+                format!("插图 {illus_count}")
+            }
+        } else {
+            last_is_text = char_count > 0;
+            format!("第 {} 节", chapters.len() + 1)
+        };
+
         chapters.push(ChapterSummary {
             name: ch_title,
             path: format!("{epub_path}::epub::{idx}::{href}"),
             images: Vec::new(),
-            image_count: 1,
+            image_count: char_count.min(u32::MAX as usize) as u32,
         });
     }
 
@@ -668,19 +841,62 @@ fn parse_epub_xhtml(xhtml: &str, epub_path: &str, chapter_href: &str) -> Vec<Nov
 }
 
 /// Loads structured [`NovelBlock`]s for a local novel chapter path:
-/// - `{epub_path}::epub::{idx}::{href}`
+/// - `{epub_path}::epub::{idx}::{href1}|{href2}|...`
 /// - `{txt_path}::txt::{idx}`
 /// - `{file.txt}`
 pub fn load_novel_chapter(chapter_path: &str) -> Result<Vec<NovelBlock>, String> {
     if let Some((epub_path, rest)) = chapter_path.split_once("::epub::") {
-        let (_idx, href) = rest
+        let (_idx, hrefs) = rest
             .split_once("::")
             .ok_or_else(|| "Invalid EPUB chapter reference".to_owned())?;
         let file = std::fs::File::open(epub_path).map_err(|e| format!("Cannot open EPUB: {e}"))?;
         let mut zip = zip::ZipArchive::new(file).map_err(|e| format!("Invalid EPUB: {e}"))?;
-        let xhtml = zip_read_string(&mut zip, href)
-            .ok_or_else(|| format!("Chapter not found in EPUB: {href}"))?;
-        return Ok(parse_epub_xhtml(&xhtml, epub_path, href));
+        let mut combined: Vec<NovelBlock> = Vec::new();
+        let mut offset = 0usize;
+        let mut last_heading: Option<String> = None;
+
+        for href in hrefs.split('|').filter(|s| !s.is_empty()) {
+            let xhtml = zip_read_string(&mut zip, href)
+                .ok_or_else(|| format!("Chapter not found in EPUB: {href}"))?;
+            let part = parse_epub_xhtml(&xhtml, epub_path, href);
+            let mut is_first_block_in_part = true;
+            for block in part {
+                match block {
+                    NovelBlock::Heading { text, .. } => {
+                        if is_first_block_in_part
+                            && last_heading.as_deref().is_some_and(|h| h == text)
+                        {
+                            is_first_block_in_part = false;
+                            continue;
+                        }
+                        let len = text.chars().count();
+                        last_heading = Some(text.clone());
+                        combined.push(NovelBlock::Heading {
+                            text,
+                            char_offset: offset,
+                        });
+                        offset += len;
+                    }
+                    NovelBlock::Paragraph { text, .. } => {
+                        let len = text.chars().count();
+                        combined.push(NovelBlock::Paragraph {
+                            text,
+                            char_offset: offset,
+                        });
+                        offset += len;
+                    }
+                    NovelBlock::Illustration { src, .. } => {
+                        combined.push(NovelBlock::Illustration {
+                            src,
+                            char_offset: offset,
+                        });
+                        offset += 1;
+                    }
+                }
+                is_first_block_in_part = false;
+            }
+        }
+        return Ok(combined);
     }
 
     if let Some((txt_path, idx_str)) = chapter_path.split_once("::txt::") {
@@ -796,5 +1012,130 @@ mod tests {
             &blocks[2],
             NovelBlock::Illustration { src, .. } if src == &format!("{epub_str}::OEBPS/images/cover.png")
         ));
+        assert_eq!(scanned.chapters[0].name, "第一话");
+        assert_eq!(scanned.chapters[0].image_count, "第一话".chars().count() as u32 + "你好，世界。".chars().count() as u32);
+    }
+
+    #[test]
+    fn epub_nested_ncx_and_fallback_chapter_detection() {
+        let dir = tempfile::tempdir().unwrap();
+        let epub_path = dir.path().join("ln.epub");
+        {
+            let file = std::fs::File::create(&epub_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            let opts = zip::write::SimpleFileOptions::default();
+
+            zip.start_file("META-INF/container.xml", opts).unwrap();
+            zip.write_all(
+                br#"<?xml version="1.0"?>
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                  <rootfiles>
+                    <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                  </rootfiles>
+                </container>"#,
+            )
+            .unwrap();
+
+            zip.start_file("OEBPS/content.opf", opts).unwrap();
+            zip.write_all(
+                r#"<?xml version="1.0"?>
+                <package xmlns="http://www.idpf.org/2007/opf">
+                  <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                    <dc:title>轻小说测试</dc:title>
+                  </metadata>
+                  <manifest>
+                    <item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>
+                    <item id="s1" href="Text/Section0001.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="s2" href="Text/Section0002.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="s3" href="Text/Section0003.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="s4" href="Text/Section0004.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="s5" href="Text/Section0005.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="s6" href="Text/Section0006.xhtml" media-type="application/xhtml+xml"/>
+                    <item id="img1" href="Images/p1.png" media-type="image/png"/>
+                  </manifest>
+                  <spine toc="ncx">
+                    <itemref idref="s1"/>
+                    <itemref idref="s2"/>
+                    <itemref idref="s3"/>
+                    <itemref idref="s4"/>
+                    <itemref idref="s5"/>
+                    <itemref idref="s6" linear="no"/>
+                  </spine>
+                </package>"#
+                    .as_bytes(),
+            )
+            .unwrap();
+
+            // Nested NCX navPoints: s1 is in outer navPoint, s2 is in inner navPoint
+            zip.start_file("OEBPS/toc.ncx", opts).unwrap();
+            zip.write_all(
+                r#"<?xml version="1.0"?>
+                <ncx xmlns="http://www.daisy.org/z3986/2005/ncx/">
+                  <navMap>
+                    <navPoint id="v1" playOrder="1">
+                      <navLabel><text>第一卷</text></navLabel>
+                      <content src="Text/Section0001.xhtml"/>
+                      <navPoint id="c1" playOrder="2">
+                        <navLabel><text>第一章</text></navLabel>
+                        <content src="Text/Section0002.xhtml"/>
+                      </navPoint>
+                    </navPoint>
+                  </navMap>
+                </ncx>"#
+                    .as_bytes(),
+            )
+            .unwrap();
+
+            zip.start_file("OEBPS/Text/Section0001.xhtml", opts).unwrap();
+            zip.write_all("<html><body><p>卷首语。</p></body></html>".as_bytes())
+                .unwrap();
+
+            zip.start_file("OEBPS/Text/Section0002.xhtml", opts).unwrap();
+            zip.write_all("<html><body><h1>第一章</h1><p>扉页引言。</p></body></html>".as_bytes())
+                .unwrap();
+
+            // s3: chapter body with the same title (not in NCX) -> merges into 第一章
+            zip.start_file("OEBPS/Text/Section0003.xhtml", opts).unwrap();
+            zip.write_all(
+                "<html><head><title>第一章</title></head><body><h1>第一章</h1><p>接着上文继续叙述。</p></body></html>"
+                    .as_bytes(),
+            )
+            .unwrap();
+
+            // s4: pure illustration page (0 text, 1 image)
+            zip.start_file("OEBPS/Text/Section0004.xhtml", opts).unwrap();
+            zip.write_all(
+                r#"<html><body><img src="../Images/p1.png"/></body></html>"#.as_bytes(),
+            )
+            .unwrap();
+
+            // s5: completely empty spacer page (should be skipped)
+            zip.start_file("OEBPS/Text/Section0005.xhtml", opts).unwrap();
+            zip.write_all(b"<html><body><p>   </p></body></html>")
+                .unwrap();
+
+            // s6: non-linear footnote page (should be skipped)
+            zip.start_file("OEBPS/Text/Section0006.xhtml", opts).unwrap();
+            zip.write_all("<html><body><p>注释</p></body></html>".as_bytes())
+                .unwrap();
+
+            zip.start_file("OEBPS/Images/p1.png", opts).unwrap();
+            zip.write_all(&[0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A])
+                .unwrap();
+            zip.finish().unwrap();
+        }
+
+        let scanned = scan_epub_file(epub_path.to_str().unwrap()).expect("epub scan");
+        let names: Vec<&str> = scanned.chapters.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, vec!["第一卷", "第一章", "插图 1"]);
+        assert!(scanned.chapters[1].image_count > 0);
+        assert_eq!(scanned.chapters[2].image_count, 0);
+
+        // Merged chapter loads both title-card and body without duplicating the leading <h1>
+        let ch1_blocks = load_novel_chapter(&scanned.chapters[1].path).expect("load merged ch1");
+        assert_eq!(ch1_blocks.len(), 3);
+        assert!(matches!(&ch1_blocks[0], NovelBlock::Heading { text, .. } if text == "第一章"));
+        assert!(matches!(&ch1_blocks[1], NovelBlock::Paragraph { text, .. } if text == "扉页引言。"));
+        assert!(matches!(&ch1_blocks[2], NovelBlock::Paragraph { text, .. } if text == "接着上文继续叙述。"));
     }
 }

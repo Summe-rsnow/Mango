@@ -203,10 +203,10 @@ pub fn paginate_blocks(
     }
 
     let content_max = match columns {
-        NovelColumns::Single => (viewport_width - horizontal_padding * 2.0).clamp(240.0, 820.0),
+        NovelColumns::Single => (viewport_width - horizontal_padding * 2.0).max(240.0),
         NovelColumns::Double => {
-            let spread = (viewport_width - horizontal_padding * 2.0 - 56.0).max(480.0);
-            (spread * 0.5).clamp(220.0, 540.0)
+            let spread = (viewport_width - horizontal_padding * 2.0 - 57.0).max(480.0);
+            (spread * 0.5).max(220.0)
         }
     };
     let usable_height = (viewport_height - 116.0).max(220.0);

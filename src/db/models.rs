@@ -1,6 +1,6 @@
 //! Database tables and domain data models.
 
-pub use bento::shell::ThemeMode;
+pub use bento::shell::{CloseBehavior, ThemeMode};
 use redb::TableDefinition;
 use serde::{Deserialize, Serialize};
 
@@ -112,6 +112,7 @@ pub struct AppSettings {
     pub rtl: bool,
     pub language: String,
     pub theme: ThemeMode,
+    pub close_behavior: CloseBehavior,
     pub auto_read_single: bool,
     pub sort_key: SortKey,
     pub sort_asc: bool,
@@ -134,6 +135,7 @@ impl Default for AppSettings {
             rtl: false,
             language: "zh-CN".to_owned(),
             theme: ThemeMode::System,
+            close_behavior: CloseBehavior::Ask,
             auto_read_single: false,
             sort_key: SortKey::Name,
             sort_asc: true,

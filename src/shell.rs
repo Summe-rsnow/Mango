@@ -5,15 +5,16 @@
 //!   global non-reader shortcuts, floating notices, and modal overlays
 
 use bento::shell::{
-    about_icon_button, bind_close_handler, remember_window_placement, title_bar_brand_clickable,
-    title_bar_right_with_theme, title_bar_shell, CloseBehavior,
+    about_icon_button, autostart_tray_item, bind_close_handler, close_behavior_submenu,
+    confirm_close_dialog, remember_window_placement, restore_and_focus_window,
+    title_bar_brand_clickable, title_bar_right_with_theme, title_bar_shell,
 };
 use bento::updater::UpdateStatus;
 use nsh_base::{button as base_button, theme};
 use nsh_core::desktop::{
     TitleBarOptions, TitleBarStyle, WindowAttributes, WindowFrame, WindowFrameStyle, WindowMode,
 };
-use nsh_core::element::desktop::current_window;
+use nsh_core::element::desktop::{current_window, quit, set_tray, tray, MenuItem, WindowRef};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
@@ -25,14 +26,87 @@ use crate::ui::{
 };
 use crate::views;
 
+fn toggle_window_visibility(win: &WindowRef) {
+    let visible_unminimized =
+        untracked(|| win.state()).is_some_and(|st| st.visible && !st.minimized);
+    if visible_unminimized {
+        win.hide();
+    } else {
+        restore_and_focus_window(win);
+    }
+}
+
 /// Root desktop screen of Mango.
 pub fn screen() -> impl IntoElement {
     let win = current_window();
     remember_window_placement(win.clone(), 900.0, 600.0);
     store::notices().install_auto_dismiss();
+    let close_confirm_open = signal(false);
 
-    // Direct exit on window close (no tray, no confirm dialog).
-    bind_close_handler(win.clone(), || CloseBehavior::Exit, || {});
+    // Window close-button interception honoring persisted CloseBehavior.
+    bind_close_handler(win.clone(), store::close_behavior_untracked, move || {
+        close_confirm_open.set(true);
+    });
+
+    // System tray with show/hide toggle, quick navigation, autostart, and close behavior.
+    {
+        let win_tray = win.clone();
+        effect(move || {
+            let behavior = store::close_behavior();
+            let loc = store::locale();
+            let is_zh = loc == crate::i18n::Locale::ZhCn;
+
+            let win_click = win_tray.clone();
+            let win_toggle = win_tray.clone();
+            let win_lib = win_tray.clone();
+            let win_fav = win_tray.clone();
+            let win_about = win_tray.clone();
+
+            let tooltip = if is_zh {
+                format!("Mango v{} — 本地漫画与小说阅读器", crate::APP_VERSION)
+            } else {
+                format!("Mango v{} — Local Manga & Novel Reader", crate::APP_VERSION)
+            };
+
+            set_tray(
+                tray()
+                    .icon(icons::tray_icon_src())
+                    .tooltip(tooltip)
+                    .on_click(move |_| toggle_window_visibility(&win_click))
+                    .menu([
+                        MenuItem::new(if is_zh { "显示/隐藏窗口" } else { "Show / Hide Window" })
+                            .on_select(move || toggle_window_visibility(&win_toggle)),
+                        MenuItem::new(if is_zh { "漫画书库" } else { "Library" }).on_select(
+                            move || {
+                                restore_and_focus_window(&win_lib);
+                                store::navigate(Route::Library);
+                            },
+                        ),
+                        MenuItem::new(if is_zh { "我的收藏" } else { "Favorites" }).on_select(
+                            move || {
+                                restore_and_focus_window(&win_fav);
+                                store::navigate(Route::Favorites);
+                            },
+                        ),
+                        MenuItem::new(if is_zh { "重新扫描书库" } else { "Rescan Library" })
+                            .on_select(store::scan_library),
+                        MenuItem::separator(),
+                        autostart_tray_item(),
+                        close_behavior_submenu(behavior, store::set_close_behavior),
+                        MenuItem::separator(),
+                        MenuItem::new(if is_zh { "关于 Mango" } else { "About Mango" }).on_select(
+                            move || {
+                                restore_and_focus_window(&win_about);
+                                store::set_about_open(true);
+                            },
+                        ),
+                        MenuItem::new(if is_zh { "退出 Mango" } else { "Quit Mango" })
+                            .on_select(quit),
+                    ]),
+            );
+        });
+        cleanup(|| set_tray(None));
+    }
 
     // Switch to frameless window chrome while in Reader so OS caption buttons
     // do not remain visible over the comic page when the reader HUD is hidden.
@@ -114,7 +188,11 @@ pub fn screen() -> impl IntoElement {
                 when: When::Always,
                 ..Default::default()
             },
-            |_| {
+            move |_| {
+                if close_confirm_open.get_untracked() {
+                    close_confirm_open.set(false);
+                    return;
+                }
                 if !store::dismiss_top_overlay() {
                     if matches!(store::route(), Route::Detail(_)) {
                         store::go_back_from_detail();
@@ -127,7 +205,10 @@ pub fn screen() -> impl IntoElement {
     });
 
     let any_modal_open = move || {
-        store::about_open() || store::quick_edit_open() || store::cover_picker_open()
+        close_confirm_open.get()
+            || store::about_open()
+            || store::quick_edit_open()
+            || store::cover_picker_open()
     };
     let is_reader = move || {
         matches!(
@@ -137,6 +218,7 @@ pub fn screen() -> impl IntoElement {
     };
     let is_novel_reader = move || matches!(store::route(), Route::NovelReader { .. });
     let win_reader = win.clone();
+    let win_close_dlg = win;
 
     view()
         .flex_1()
@@ -145,7 +227,7 @@ pub fn screen() -> impl IntoElement {
             if is_novel_reader() {
                 color(store::settings().novel_theme.bg_token())
             } else if is_reader() {
-                AdaptiveColor::from(color("reader-canvas").dark)
+                color("reader-canvas")
             } else {
                 theme().background
             }
@@ -180,6 +262,17 @@ pub fn screen() -> impl IntoElement {
         .child(dialogs::about_dialog_overlay())
         .child(dialogs::quick_edit_dialog_overlay())
         .child(dialogs::cover_picker_dialog_overlay())
+        .child(when(
+            move || close_confirm_open.get(),
+            move || {
+                confirm_close_dialog(
+                    close_confirm_open,
+                    win_close_dlg.clone(),
+                    crate::APP_META.name,
+                    store::set_close_behavior,
+                )
+            },
+        ))
 }
 
 fn title_bar() -> impl IntoElement {
@@ -322,24 +415,30 @@ fn sidebar() -> impl IntoElement {
 }
 
 fn workspace() -> impl IntoElement {
+    let is_detail = move || matches!(store::route(), Route::Detail(_));
     view()
         .flex_1()
         .min_w(px(0.0))
         .h_full()
+        .relative()
         .child(when(
-            || matches!(store::route(), Route::Library),
+            || matches!(store::active_tab_route(), Route::Library),
             || views::library_screen(false),
         ))
         .child(when(
-            || matches!(store::route(), Route::Favorites),
+            || matches!(store::active_tab_route(), Route::Favorites),
             || views::library_screen(true),
         ))
         .child(when(
-            || matches!(store::route(), Route::Detail(_)),
-            views::detail_screen,
-        ))
-        .child(when(
-            || matches!(store::route(), Route::Settings),
+            || matches!(store::active_tab_route(), Route::Settings),
             views::settings_screen,
         ))
+        .child(when(is_detail, || {
+            view()
+                .absolute()
+                .inset_0()
+                .z_index(10)
+                .bg(move || theme().background)
+                .child(views::detail_screen())
+        }))
 }

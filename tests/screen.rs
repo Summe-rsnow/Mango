@@ -667,34 +667,34 @@ fn reader_stays_dark_when_outer_theme_is_light() -> Result<(), String> {
     app.wait_for_gone("正在扫描...", Duration::from_secs(3))?;
     app.wait_for("1 / 4")?;
 
-    // Canvas, top bar, bottom pill, and page text must stay in dark palette even in Light mode
+    // Canvas, top bar, bottom pill, and page text now follow the active Light theme palette
     assert_eq!(
         app.screen()
             .view_style("id:reader-canvas")?
             .and_then(|s| s.background_color),
-        Some(0x090b_10ff)
+        Some(0xf2f5_faff)
     );
     assert_eq!(
         app.screen()
             .view_style("id:reader-hud-top")?
             .and_then(|s| s.background_color),
-        Some(0x1116_20e6)
+        Some(0xffff_ffeb)
     );
     assert_eq!(
         app.screen()
             .view_style("id:reader-hud-bottom")?
             .and_then(|s| s.background_color),
-        Some(0x1116_20e6)
+        Some(0xffff_ffeb)
     );
     assert_eq!(
         app.screen()
             .span_style("id:reader-hud-bottom >> text:1 / 4")?
             .color
             .0,
-        0xf1f5_f9ff
+        0x1f1f_1fff
     );
 
-    // Quick Settings popover & segmented items use dark tokens (not light #ffffff / #041e49)
+    // Quick Settings popover & segmented items follow the active Light theme palette
     app.press("label:阅读器设置")?;
     app.wait_for("id:reader-quick-settings-popup")?;
     assert_eq!(
@@ -702,19 +702,19 @@ fn reader_stays_dark_when_outer_theme_is_light() -> Result<(), String> {
             .span_style("id:reader-quick-settings-popup >> text:阅读器设置")?
             .color
             .0,
-        0xf1f5_f9ff
+        0x1f1f_1fff
     );
     assert_eq!(
         app.screen()
             .span_style("id:reader-quick-settings-popup >> text:滚动")?
             .color
             .0,
-        0xd3e3_fdff
+        0x041e_49ff
     );
     app.press_key("escape")?;
     app.wait_for_gone("id:reader-quick-settings-popup", Duration::from_secs(2))?;
 
-    // Chapter Picker active row uses dark primary-foreground (#062e6f), not light (#ffffff)
+    // Chapter Picker active row uses light primary-foreground (#ffffff)
     app.press("label:章节目录")?;
     app.wait_for("id:reader-chapter-picker-popup")?;
     assert_eq!(
@@ -722,25 +722,25 @@ fn reader_stays_dark_when_outer_theme_is_light() -> Result<(), String> {
             .span_style("id:reader-chapter-picker-popup >> text:Vol 01")?
             .color
             .0,
-        0x062e_6fff
+        0xffff_ffff
     );
     app.press_key("escape")?;
     app.wait_for_gone("id:reader-chapter-picker-popup", Duration::from_secs(2))?;
 
-    // Page Jump popover input & confirm button use dark background (#0e1117) and dark primary (#8ab4f8)
+    // Page Jump popover input & confirm button use light background (#f8fafd) and light primary (#1a73e8)
     app.press("id:reader-page-indicator")?;
     app.wait_for("id:reader-page-jump-popup")?;
     assert_eq!(
         app.screen()
             .view_style("id:reader-page-jump-input")?
             .and_then(|s| s.background_color),
-        Some(0x0e11_17ff)
+        Some(0xf8fa_fdff)
     );
     assert_eq!(
         app.screen()
             .view_style("id:reader-page-jump-confirm")?
             .and_then(|s| s.background_color),
-        Some(0x8ab4_f8ff)
+        Some(0x1a73_e8ff)
     );
 
     Ok(())

@@ -727,6 +727,15 @@ pub fn open_series(series_path: String) {
     open_detail(series_path);
 }
 
+pub fn active_tab_route() -> Route {
+    match route_sig().get().0 {
+        Route::Detail(_) | Route::Reader { .. } | Route::NovelReader { .. } => {
+            last_collection_sig().get().0
+        }
+        other => other,
+    }
+}
+
 pub fn go_back_from_detail() {
     let prev = last_collection_sig().get_untracked().0;
     let target = match prev {
@@ -1800,6 +1809,18 @@ pub fn theme_mode() -> ThemeMode {
 pub fn set_theme_mode(mode: ThemeMode) {
     mode.apply();
     update_settings_and_persist(|s| s.theme = mode);
+}
+
+pub fn close_behavior() -> crate::db::models::CloseBehavior {
+    settings_sig().get().0.close_behavior
+}
+
+pub fn close_behavior_untracked() -> crate::db::models::CloseBehavior {
+    settings_sig().get_untracked().0.close_behavior
+}
+
+pub fn set_close_behavior(behavior: crate::db::models::CloseBehavior) {
+    update_settings_and_persist(|s| s.close_behavior = behavior);
 }
 
 pub fn set_reading_mode(mode: ReadingMode) {

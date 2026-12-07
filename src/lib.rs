@@ -42,9 +42,7 @@ pub fn App() -> impl IntoElement {
             .flex_1()
             .bg(move || {
                 match store::route() {
-                    store::Route::Reader { .. } => {
-                        AdaptiveColor::from(bento::ui::color("reader-canvas").dark)
-                    }
+                    store::Route::Reader { .. } => bento::ui::color("reader-canvas"),
                     store::Route::NovelReader { .. } => {
                         let preset = store::settings().novel_theme;
                         bento::ui::color(preset.bg_token())

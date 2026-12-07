@@ -1,163 +1,26 @@
 //! Image source resolution for disk comic pages and CBZ/ZIP archive entries.
 //!
-//! Verified against `nsh-core 0.7.2` (`src/image/loader.rs`, `src/core/mod.rs`):
-//! - `nsh_core::image::loader::resolve` handles absolute OS file paths (`Path::is_absolute()`)
-//!   and `file://` URIs directly into `Location::File`, as well as `data:` URIs into `Location::Data`.
-//! - `nsh-core` lays out `Image` nodes with `Length::Auto` along an axis using `ImageSrc::size`
-//!   (`LeafContext::Image(Some(natural))`), falling back to `0 × 0` when `ImageSrc::size` is `None`.
-//!   Therefore every resolved `ImageSrc` carries its parsed natural pixel dimensions via
-//!   `.size(size(px(w), px(h)))`.
-//! - Archive entries (`archive_path::inner_path`) are extracted, checked for size (`<= 50 MiB`),
-//!   measured via `imagesize::blob_size`, MIME-detected (with `\x89PNG` magic), base64-encoded into
-//!   `data:` URIs, and kept alongside their dimensions in a bounded LRU cache.
+//! Delegates bounded LRU caching, magic-byte MIME detection, dimension parsing,
+//! and base64 data-URI encoding to [`mochi::image_cache`].
 
-use std::collections::{HashMap, VecDeque};
 use std::path::Path;
 use std::sync::LazyLock;
 
-use base64::Engine;
+use mochi::image_cache::{
+    cached_image_from_bytes, clean_canonical_path, dimensions_from_file, ImageLruCache,
+};
+pub use mochi::image_cache::{mime_from_bytes, to_data_url, MAX_IMAGE_SIZE};
 use nsh_core::element::ImageSrc;
 use nsh_core::geometry::{px, size};
 use parking_lot::Mutex;
 
 use crate::scanner::archive;
 
-/// Maximum allowed single image payload (50 MiB).
-pub const MAX_IMAGE_SIZE: u64 = 50 * 1024 * 1024;
-
-const FALLBACK_PAGE_SIZE: (f32, f32) = (800.0, 1200.0);
 const CACHE_MAX_ENTRIES: usize = 96;
 const CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
 
-#[derive(Clone)]
-struct CachedArchiveImage {
-    data_url: String,
-    width: f32,
-    height: f32,
-}
-
-struct ArchiveLruCache {
-    entries: HashMap<String, CachedArchiveImage>,
-    order: VecDeque<String>,
-    total_bytes: usize,
-}
-
-impl ArchiveLruCache {
-    fn new() -> Self {
-        Self {
-            entries: HashMap::new(),
-            order: VecDeque::new(),
-            total_bytes: 0,
-        }
-    }
-
-    fn get(&mut self, key: &str) -> Option<CachedArchiveImage> {
-        let val = self.entries.get(key)?.clone();
-        self.touch(key);
-        Some(val)
-    }
-
-    fn insert(&mut self, key: String, value: CachedArchiveImage) {
-        let new_len = value.data_url.len();
-        if new_len > CACHE_MAX_BYTES {
-            return;
-        }
-        if let Some(old) = self.entries.insert(key.clone(), value) {
-            self.total_bytes = self.total_bytes.saturating_sub(old.data_url.len());
-        }
-        self.total_bytes += new_len;
-        self.touch(&key);
-        self.evict();
-    }
-
-    fn touch(&mut self, key: &str) {
-        if let Some(pos) = self.order.iter().position(|k| k == key) {
-            self.order.remove(pos);
-        }
-        self.order.push_back(key.to_owned());
-    }
-
-    fn evict(&mut self) {
-        while self.entries.len() > CACHE_MAX_ENTRIES || self.total_bytes > CACHE_MAX_BYTES {
-            let Some(oldest) = self.order.pop_front() else {
-                break;
-            };
-            if let Some(removed) = self.entries.remove(&oldest) {
-                self.total_bytes = self.total_bytes.saturating_sub(removed.data_url.len());
-            }
-        }
-    }
-
-    fn clear(&mut self) {
-        self.entries.clear();
-        self.order.clear();
-        self.total_bytes = 0;
-    }
-}
-
-static ARCHIVE_CACHE: LazyLock<Mutex<ArchiveLruCache>> =
-    LazyLock::new(|| Mutex::new(ArchiveLruCache::new()));
-
-/// Infers an image MIME type from magic bytes.
-pub fn mime_from_bytes(data: &[u8]) -> &'static str {
-    if data.starts_with(b"\x89PNG") {
-        return "image/png";
-    }
-    if data.starts_with(b"GIF8") {
-        return "image/gif";
-    }
-    if data.len() >= 12 && &data[..4] == b"RIFF" && &data[8..12] == b"WEBP" {
-        return "image/webp";
-    }
-    if data.starts_with(b"BM") {
-        return "image/bmp";
-    }
-    if data.starts_with(&[0xFF, 0xD8, 0xFF]) {
-        return "image/jpeg";
-    }
-    "image/jpeg"
-}
-
-/// Encodes raw image bytes into a `data:<mime>;base64,...` URI.
-pub fn to_data_url(data: &[u8]) -> String {
-    let mime = mime_from_bytes(data);
-    let b64 = base64::engine::general_purpose::STANDARD.encode(data);
-    format!("data:{mime};base64,{b64}")
-}
-
-fn sanitize_dims(dim: imagesize::ImageSize) -> (f32, f32) {
-    let w = (dim.width as f32).clamp(1.0, 32768.0);
-    let h = (dim.height as f32).clamp(1.0, 32768.0);
-    if w.is_finite() && h.is_finite() {
-        (w, h)
-    } else {
-        FALLBACK_PAGE_SIZE
-    }
-}
-
-fn dimensions_from_file(path: &Path) -> (f32, f32) {
-    imagesize::size(path)
-        .map(sanitize_dims)
-        .unwrap_or(FALLBACK_PAGE_SIZE)
-}
-
-fn dimensions_from_bytes(data: &[u8]) -> (f32, f32) {
-    imagesize::blob_size(data)
-        .map(sanitize_dims)
-        .unwrap_or(FALLBACK_PAGE_SIZE)
-}
-
-fn clean_canonical_path(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    #[cfg(windows)]
-    if let Some(stripped) = raw.strip_prefix(r"\\?\") {
-        let bytes = stripped.as_bytes();
-        if bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' {
-            return stripped.to_owned();
-        }
-    }
-    raw.into_owned()
-}
+static ARCHIVE_CACHE: LazyLock<Mutex<ImageLruCache>> =
+    LazyLock::new(|| Mutex::new(ImageLruCache::new(CACHE_MAX_ENTRIES, CACHE_MAX_BYTES)));
 
 /// Resolves a comic page or cover path (`disk_path` or `archive_path::inner_path`) into an NSH [`ImageSrc`]
 /// populated with natural dimensions for layout sizing.
@@ -168,8 +31,7 @@ pub fn load_image_src(path: &str) -> Result<ImageSrc, String> {
 
     if let Some((archive_path, inner_path)) = path.split_once("::") {
         if let Some(cached) = ARCHIVE_CACHE.lock().get(path) {
-            return Ok(ImageSrc::from(cached.data_url)
-                .size(size(px(cached.width), px(cached.height))));
+            return Ok(cached.to_image_src());
         }
         let data = archive::read_archive_image(archive_path, inner_path)?;
         if data.len() as u64 > MAX_IMAGE_SIZE {
@@ -179,17 +41,10 @@ pub fn load_image_src(path: &str) -> Result<ImageSrc, String> {
                 MAX_IMAGE_SIZE / (1024 * 1024)
             ));
         }
-        let (width, height) = dimensions_from_bytes(&data);
-        let data_url = to_data_url(&data);
-        ARCHIVE_CACHE.lock().insert(
-            path.to_owned(),
-            CachedArchiveImage {
-                data_url: data_url.clone(),
-                width,
-                height,
-            },
-        );
-        return Ok(ImageSrc::from(data_url).size(size(px(width), px(height))));
+        let cached = cached_image_from_bytes(&data);
+        let src = cached.to_image_src();
+        ARCHIVE_CACHE.lock().insert(path.to_owned(), cached);
+        return Ok(src);
     }
 
     let canonical = Path::new(path)
@@ -219,12 +74,13 @@ pub fn clear_cache() {
 
 /// Returns the number of cached archive image data URIs.
 pub fn cache_len() -> usize {
-    ARCHIVE_CACHE.lock().entries.len()
+    ARCHIVE_CACHE.lock().len()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use mochi::image_cache::dimensions_from_bytes;
     use std::io::Write;
     use tempfile::tempdir;
     use zip::write::SimpleFileOptions;
@@ -235,15 +91,6 @@ mod tests {
         buf.extend_from_slice(&h.to_be_bytes());
         buf.extend_from_slice(&[8, 2, 0, 0, 0, 0, 0, 0, 0]);
         buf
-    }
-
-    #[test]
-    fn detects_magic_bytes_including_png() {
-        assert_eq!(mime_from_bytes(b"\x89PNG\r\n\x1a\nxxxx"), "image/png");
-        assert_eq!(mime_from_bytes(b"\xFF\xD8\xFF\xE0"), "image/jpeg");
-        assert_eq!(mime_from_bytes(b"GIF89a"), "image/gif");
-        assert_eq!(mime_from_bytes(b"RIFF\x00\x00\x00\x00WEBP"), "image/webp");
-        assert_eq!(mime_from_bytes(b"BM\x00\x00"), "image/bmp");
     }
 
     #[test]
@@ -279,23 +126,5 @@ mod tests {
 
         clear_cache();
         assert_eq!(cache_len(), 0);
-    }
-
-    #[test]
-    fn lru_cache_evicts_oldest_when_over_capacity() {
-        let mut cache = ArchiveLruCache::new();
-        for i in 0..(CACHE_MAX_ENTRIES + 10) {
-            cache.insert(
-                format!("k{i}"),
-                CachedArchiveImage {
-                    data_url: format!("v{i}"),
-                    width: 100.0,
-                    height: 150.0,
-                },
-            );
-        }
-        assert_eq!(cache.entries.len(), CACHE_MAX_ENTRIES);
-        assert!(cache.get("k0").is_none());
-        assert!(cache.get(&format!("k{}", CACHE_MAX_ENTRIES + 9)).is_some());
     }
 }

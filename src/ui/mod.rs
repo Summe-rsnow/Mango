@@ -2,11 +2,10 @@
 
 pub mod icons;
 
-pub use bento::ui::*;
 pub use bento::ui::color;
+pub use bento::ui::*;
 
-use nsh_base::{switch, theme, Input};
-use nsh_core::element::StyleRefinement;
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::ReadingStatus;
@@ -87,95 +86,4 @@ pub fn cover_image(
             .w_full()
             .h_full(),
         )
-}
-
-/// A one-line text field with reactive bilingual placeholder and accessibility label.
-pub fn text_field_reactive(
-    value: impl IntoReactive<String>,
-    placeholder: impl IntoReactive<String>,
-    a11y_label: impl IntoReactive<SharedString>,
-    on_change: impl Fn(&str) + 'static,
-) -> Input {
-    text_field(value, "", on_change)
-        .placeholder(placeholder)
-        .label(a11y_label)
-}
-
-/// A multiline textarea with reactive bilingual placeholder and accessibility label.
-pub fn textarea_reactive(
-    value: impl IntoReactive<String>,
-    placeholder: impl IntoReactive<String>,
-    a11y_label: impl IntoReactive<SharedString>,
-    on_change: impl Fn(&str) + 'static,
-) -> Input {
-    textarea(value, "", on_change)
-        .placeholder(placeholder)
-        .label(a11y_label)
-}
-
-/// A themed toggle switch with a reactive bilingual accessibility label.
-pub fn toggle_switch_reactive<M>(
-    checked: impl Fn() -> bool + Copy + 'static,
-    accessibility_label: impl nsh_core::element::IntoProp<Option<SharedString>, M>,
-    on_change: impl Fn(bool) + 'static,
-) -> impl IntoElement {
-    switch()
-        .checked(checked)
-        .accessibility_label(accessibility_label)
-        .on_change(move |next: &bool| on_change(*next))
-        .focus_visible(focus_ring)
-        .h_8()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .track_class("w-9 h-5 rounded-full bg-muted border border-border px-0.5 justify-center transition-colors checked:bg-primary checked:border-primary")
-        .thumb_class("size-3.5 rounded-full bg-foreground transition-transform checked:translate-x-4 checked:bg-primary-foreground")
-}
-
-/// A reactive two-column metadata row.
-pub fn meta_row_reactive(
-    label: impl IntoReactive<SharedString>,
-    value: impl IntoElement,
-) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .child(
-            text(label)
-                .flex_shrink_0()
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
-        )
-        .child(value)
-}
-
-/// A labeled form field wrapper (`label` above `control`).
-pub fn form_field(
-    label: impl IntoReactive<SharedString>,
-    control: impl IntoElement,
-) -> impl IntoElement {
-    view()
-        .gap_1()
-        .child(
-            text(label)
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().muted_foreground),
-        )
-        .child(control)
-}
-
-/// Standard interactive card surface style helper.
-pub fn interactive_card_border(s: StyleRefinement, selected: bool) -> StyleRefinement {
-    s.border_1()
-        .border_color(move || {
-            if selected {
-                theme().primary
-            } else {
-                theme().border
-            }
-        })
-        .bg(move || theme().card)
 }

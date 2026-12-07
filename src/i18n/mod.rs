@@ -55,7 +55,7 @@ pub fn t(locale: Locale, key: &'static str) -> &'static str {
 
 fn zh_cn(key: &'static str) -> &'static str {
     match key {
-        "NavLibrary" => "漫画库",
+        "NavLibrary" => "书库",
         "NavFavorites" => "收藏",
         "NavAbout" => "关于",
         "NavSettings" => "设置",
@@ -165,9 +165,9 @@ fn zh_cn(key: &'static str) -> &'static str {
         "SettingsRemoveDir" => "移除",
         "SettingsDirsEmpty" => "尚未添加漫画目录",
         "SettingsFormats" => "支持的格式",
-        "SettingsFormatsDesc" => "图片：JPEG、PNG、GIF、BMP、TIFF、WebP；归档：CBZ、ZIP",
+        "SettingsFormatsDesc" => "漫画：JPEG、PNG、GIF、BMP、TIFF、WebP、CBZ、ZIP；小说：EPUB、TXT",
         "SettingsAbout" => "关于",
-        "SettingsAboutDesc" => "轻量高性能原生本地漫画阅读器",
+        "SettingsAboutDesc" => "轻量高性能原生本地漫画与小说阅读器",
         "SettingsOK" => "确定",
         "SettingsLayout" => "页面布局",
         "SettingsLayoutSingle" => "单页",
@@ -198,7 +198,32 @@ fn zh_cn(key: &'static str) -> &'static str {
         "NoticeScanFailed" => "扫描漫画目录失败",
         "ErrorDbUnavailable" => "数据库不可用",
         "DialogImageFilter" => "图片",
-        "AppTagline" => "轻量高性能原生本地漫画阅读器",
+        "AppTagline" => "轻量高性能原生本地漫画与小说阅读器",
+        "LibraryFilterComics" => "漫画",
+        "LibraryFilterNovels" => "小说",
+        "MediaKindComic" => "漫画",
+        "MediaKindNovel" => "小说",
+        "NovelPageMode" => "翻页动画",
+        "NovelModeSlide" => "左右平移",
+        "NovelModeCover" => "覆盖翻页",
+        "NovelModeFade" => "淡入淡出",
+        "NovelModeScroll" => "上下滚动",
+        "NovelTheme" => "护眼主题",
+        "NovelThemePaper" => "白纸",
+        "NovelThemeSepia" => "羊皮纸",
+        "NovelThemeGreen" => "护眼绿",
+        "NovelThemeSlate" => "深灰",
+        "NovelThemeOled" => "纯黑",
+        "NovelColumns" => "排版栏数",
+        "NovelColumnsSingle" => "单栏",
+        "NovelColumnsDouble" => "双栏",
+        "NovelFontSize" => "字号",
+        "NovelLineHeight" => "行距",
+        "NovelPadding" => "页边距",
+        "NovelConvertSc" => "繁转简",
+        "NovelEmptyChapter" => "当前章节暂无正文内容",
+        "NovelTapToClose" => "点击任意处或按 Esc 关闭插图预览",
+        "NovelLoading" => "正在加载章节...",
         _ => key,
     }
 }
@@ -315,7 +340,7 @@ fn en_us(key: &'static str) -> &'static str {
         "SettingsRemoveDir" => "Remove",
         "SettingsDirsEmpty" => "No comic directories added yet",
         "SettingsFormats" => "Supported Formats",
-        "SettingsFormatsDesc" => "Images: JPEG, PNG, GIF, BMP, TIFF, WebP; Archives: CBZ, ZIP",
+        "SettingsFormatsDesc" => "Comics: JPEG, PNG, GIF, BMP, TIFF, WebP, CBZ, ZIP; Novels: EPUB, TXT",
         "SettingsAbout" => "About",
         "SettingsAboutDesc" => "A lightweight, native local comic reader",
         "SettingsOK" => "OK",
@@ -348,6 +373,31 @@ fn en_us(key: &'static str) -> &'static str {
         "NoticeScanFailed" => "Failed to scan comic directories",
         "ErrorDbUnavailable" => "Database unavailable",
         "DialogImageFilter" => "Images",
+        "LibraryFilterComics" => "Comics",
+        "LibraryFilterNovels" => "Novels",
+        "MediaKindComic" => "Comic",
+        "MediaKindNovel" => "Novel",
+        "NovelPageMode" => "Page Flip",
+        "NovelModeSlide" => "Slide",
+        "NovelModeCover" => "Cover",
+        "NovelModeFade" => "Fade",
+        "NovelModeScroll" => "Scroll",
+        "NovelTheme" => "Theme",
+        "NovelThemePaper" => "Paper",
+        "NovelThemeSepia" => "Sepia",
+        "NovelThemeGreen" => "Green",
+        "NovelThemeSlate" => "Slate",
+        "NovelThemeOled" => "OLED",
+        "NovelColumns" => "Columns",
+        "NovelColumnsSingle" => "Single",
+        "NovelColumnsDouble" => "Double",
+        "NovelFontSize" => "Font Size",
+        "NovelLineHeight" => "Line Height",
+        "NovelPadding" => "Padding",
+        "NovelConvertSc" => "Trad → Simp",
+        "NovelEmptyChapter" => "No text content in this chapter",
+        "NovelTapToClose" => "Click anywhere or press Esc to close preview",
+        "NovelLoading" => "Loading chapter...",
         "AppTagline" => "Lightweight, high-performance native local comic reader",
         _ => key,
     }
@@ -440,7 +490,7 @@ mod tests {
 
     #[test]
     fn translates_core_keys_and_formats_counts() {
-        assert_eq!(t(Locale::ZhCn, "NavLibrary"), "漫画库");
+        assert_eq!(t(Locale::ZhCn, "NavLibrary"), "书库");
         assert_eq!(t(Locale::EnUs, "NavLibrary"), "Library");
         assert_eq!(status_series(Locale::ZhCn, 12), "12 部漫画");
         assert_eq!(status_series(Locale::EnUs, 12), "12 series");
@@ -451,7 +501,7 @@ mod tests {
         assert_eq!(t(Locale::EnUs, "ReaderJumpConfirm"), "Go");
         assert_eq!(t(Locale::ZhCn, "ErrorDbUnavailable"), "数据库不可用");
         assert_eq!(t(Locale::EnUs, "ErrorDbUnavailable"), "Database unavailable");
-        assert_eq!(t(Locale::ZhCn, "AppTagline"), "轻量高性能原生本地漫画阅读器");
+        assert_eq!(t(Locale::ZhCn, "AppTagline"), "轻量高性能原生本地漫画与小说阅读器");
         assert_eq!(
             t(Locale::EnUs, "AppTagline"),
             "Lightweight, high-performance native local comic reader"

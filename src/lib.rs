@@ -1,9 +1,10 @@
-//! Mango: 轻量高性能原生本地漫画阅读器
+//! Mango: 轻量高性能原生本地漫画与小说阅读器
 
 pub mod db;
 pub mod dialogs;
 pub mod i18n;
 pub mod image_loader;
+pub mod novel;
 pub mod scanner;
 pub mod shell;
 pub mod store;
@@ -19,7 +20,7 @@ pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const APP_META: AppMeta = AppMeta {
     name: "Mango",
     version: APP_VERSION,
-    tagline: "轻量高性能原生本地漫画阅读器",
+    tagline: "轻量高性能原生本地漫画与小说阅读器",
     github_repo: "Summe-rsnow/Mango",
     license: "Apache-2.0",
     brand_mark: |size| ui::icons::brand_mark(size).into_element(),
@@ -40,10 +41,15 @@ pub fn App() -> impl IntoElement {
         view()
             .flex_1()
             .bg(move || {
-                if matches!(store::route(), store::Route::Reader { .. }) {
-                    AdaptiveColor::from(bento::ui::color("reader-canvas").dark)
-                } else {
-                    theme().background
+                match store::route() {
+                    store::Route::Reader { .. } => {
+                        AdaptiveColor::from(bento::ui::color("reader-canvas").dark)
+                    }
+                    store::Route::NovelReader { .. } => {
+                        let preset = store::settings().novel_theme;
+                        bento::ui::color(preset.bg_token())
+                    }
+                    _ => theme().background,
                 }
             })
             .text_color(move || theme().foreground)

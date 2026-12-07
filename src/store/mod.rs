@@ -18,12 +18,13 @@ use parking_lot::Mutex;
 use redb::Database;
 
 use crate::db::models::{
-    AppSettings, ChapterSummary, FitMode, PageLayout, ReadingMode, ReadingProgress, ReadingStatus,
-    SeriesDetail, SeriesRecord, SeriesSummary, SortKey,
+    AppSettings, ChapterSummary, FitMode, MediaKind, PageLayout, ReadingMode, ReadingProgress,
+    ReadingStatus, SeriesDetail, SeriesRecord, SeriesSummary, SortKey,
 };
 use crate::db::{self, operations};
 use crate::i18n::{self, Locale};
 use crate::image_loader;
+use crate::novel::{NovelBlock, NovelColumns, NovelPageMode, NovelThemePreset};
 use crate::scanner;
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -36,6 +37,10 @@ pub enum Route {
         series_path: String,
         chapter_path: String,
     },
+    NovelReader {
+        series_path: String,
+        chapter_path: String,
+    },
     Settings,
 }
 
@@ -43,6 +48,8 @@ pub enum Route {
 pub enum LibraryFilter {
     #[default]
     All,
+    Comics,
+    Novels,
     WantToRead,
     Completed,
     OnHold,
@@ -199,6 +206,15 @@ struct ReaderPageJumpDraftState(String);
 
 #[derive(Default, Clone, PartialEq)]
 struct ReaderSaveSeqState(u64);
+
+#[derive(Default, Clone, PartialEq)]
+struct NovelBlocksState(Vec<NovelBlock>);
+
+#[derive(Default, Clone, PartialEq)]
+struct NovelCharOffsetState(usize);
+
+#[derive(Default, Clone, PartialEq)]
+struct NovelErrorState(Option<String>);
 
 #[derive(Default, Clone, PartialEq)]
 struct AboutOpenState(bool);
@@ -364,6 +380,16 @@ impl Drop for InFlightGuard {
     }
 }
 
+fn novel_blocks_sig() -> Signal<NovelBlocksState> {
+    global::<NovelBlocksState>()
+}
+fn novel_char_offset_sig() -> Signal<NovelCharOffsetState> {
+    global::<NovelCharOffsetState>()
+}
+fn novel_error_sig() -> Signal<NovelErrorState> {
+    global::<NovelErrorState>()
+}
+
 fn to_summary(r: &SeriesRecord) -> SeriesSummary {
     SeriesSummary {
         path: r.path.clone(),
@@ -373,15 +399,17 @@ fn to_summary(r: &SeriesRecord) -> SeriesSummary {
         is_favorite: r.is_favorite,
         status: r.status,
         summary: r.summary.clone(),
+        media_kind: r.media_kind,
     }
 }
 
 fn to_detail(r: SeriesRecord) -> SeriesDetail {
+    let is_novel = r.media_kind == MediaKind::Novel;
     let chapters: Vec<ChapterSummary> = r
         .chapters
         .into_iter()
         .map(|c| {
-            let images = if c.images.is_empty() {
+            let images = if !is_novel && c.images.is_empty() {
                 scanner::scan_series(&c.path)
                     .into_iter()
                     .flat_map(|s| s.images)
@@ -389,7 +417,7 @@ fn to_detail(r: SeriesRecord) -> SeriesDetail {
             } else {
                 c.images
             };
-            let image_count = if c.image_count == 0 {
+            let image_count = if !is_novel && c.image_count == 0 {
                 images.len() as u32
             } else {
                 c.image_count
@@ -414,6 +442,7 @@ fn to_detail(r: SeriesRecord) -> SeriesDetail {
         status: r.status,
         is_favorite: r.is_favorite,
         chapters,
+        media_kind: r.media_kind,
     }
 }
 
@@ -507,6 +536,8 @@ pub fn filter_and_sort_series(
         .filter(|s| !favorites_only || s.is_favorite)
         .filter(|s| match filter {
             LibraryFilter::All => true,
+            LibraryFilter::Comics => s.media_kind == MediaKind::Comic,
+            LibraryFilter::Novels => s.media_kind == MediaKind::Novel,
             LibraryFilter::WantToRead => s.status == ReadingStatus::WantToRead,
             LibraryFilter::Completed => s.status == ReadingStatus::Completed,
             LibraryFilter::OnHold => s.status == ReadingStatus::OnHold,
@@ -646,8 +677,10 @@ pub fn navigate(next: Route) {
     if matches!(next, Route::Library | Route::Favorites) {
         last_collection_sig().set(LastCollectionRoute(next.clone()));
     }
-    if matches!(route_sig().get_untracked().0, Route::Reader { .. })
-        && !matches!(next, Route::Reader { .. })
+    if matches!(
+        route_sig().get_untracked().0,
+        Route::Reader { .. } | Route::NovelReader { .. }
+    ) && !matches!(next, Route::Reader { .. } | Route::NovelReader { .. })
     {
         reader_flush_progress();
     }
@@ -1186,7 +1219,23 @@ pub fn request_image(path: &str) {
 // ── Reader ──────────────────────────────────────────────────────────────────
 
 pub fn open_reader(series_path: String, chapter_path: String) {
-    if matches!(route_sig().get_untracked().0, Route::Reader { .. }) {
+    let is_novel = current_db()
+        .and_then(|db_arc| operations::get_series(&db_arc.lock(), &series_path))
+        .is_some_and(|r| r.media_kind == MediaKind::Novel)
+        || scanner::novel::is_novel_file(&series_path)
+        || chapter_path.contains("::epub::")
+        || chapter_path.contains("::txt::")
+        || scanner::novel::is_txt(&chapter_path);
+
+    if is_novel {
+        open_novel_reader(series_path, chapter_path);
+        return;
+    }
+
+    if matches!(
+        route_sig().get_untracked().0,
+        Route::Reader { .. } | Route::NovelReader { .. }
+    ) {
         reader_flush_progress();
     }
     batch(|| {
@@ -1810,7 +1859,9 @@ pub fn remove_root_dir(dir: &str) {
         selected_paths_sig().update(|sel| sel.0.retain(|p| valid_paths.contains(p)));
         let active_series = match route_sig().get_untracked().0 {
             Route::Detail(p) => Some(p),
-            Route::Reader { series_path, .. } => Some(series_path),
+            Route::Reader { series_path, .. } | Route::NovelReader { series_path, .. } => {
+                Some(series_path)
+            }
             _ => None,
         };
         if let Some(p) = active_series
@@ -1825,6 +1876,209 @@ pub fn remove_root_dir(dir: &str) {
         let loc = locale_sig().get_untracked().0;
         notices().notify_info(i18n::t(loc, "NoticeDirRemoved"));
     }
+}
+
+// ── Novel Reader ────────────────────────────────────────────────────────────
+
+pub fn novel_blocks() -> Vec<NovelBlock> {
+    novel_blocks_sig().get().0
+}
+
+pub fn novel_char_offset() -> usize {
+    novel_char_offset_sig().get().0
+}
+
+pub fn novel_error() -> Option<String> {
+    novel_error_sig().get().0
+}
+
+pub fn set_novel_page_mode(mode: NovelPageMode) {
+    update_settings_and_persist(|s| s.novel_page_mode = mode);
+}
+
+pub fn set_novel_theme(preset: NovelThemePreset) {
+    update_settings_and_persist(|s| s.novel_theme = preset);
+}
+
+pub fn set_novel_columns(cols: NovelColumns) {
+    update_settings_and_persist(|s| s.novel_columns = cols);
+}
+
+pub fn set_novel_font_size(size: u32) {
+    update_settings_and_persist(|s| s.novel_font_size = size.clamp(14, 32));
+}
+
+pub fn set_novel_line_height_pct(pct: u32) {
+    update_settings_and_persist(|s| s.novel_line_height_pct = pct.clamp(130, 240));
+}
+
+pub fn set_novel_padding(pad: u32) {
+    update_settings_and_persist(|s| s.novel_padding = pad.clamp(16, 120));
+}
+
+pub fn set_novel_convert_sc(enabled: bool) {
+    update_settings_and_persist(|s| s.novel_convert_sc = enabled);
+}
+
+pub fn open_novel_reader(series_path: String, chapter_path: String) {
+    if matches!(
+        route_sig().get_untracked().0,
+        Route::Reader { .. } | Route::NovelReader { .. }
+    ) {
+        reader_flush_progress();
+    }
+    batch(|| {
+        reader_series_sig().set(ReaderSeriesState(series_path.clone()));
+        reader_chapter_sig().set(ReaderChapterState(chapter_path.clone()));
+        reader_loading_sig().set(ReaderLoadingState(true));
+        novel_blocks_sig().set(NovelBlocksState(Vec::new()));
+        novel_char_offset_sig().set(NovelCharOffsetState(0));
+        novel_error_sig().set(NovelErrorState(None));
+        reader_hud_sig().set(ReaderHudVisibleState(true));
+        reader_qs_sig().set(ReaderQuickSettingsState(false));
+        reader_cp_sig().set(ReaderChapterPickerState(false));
+    });
+    navigate(Route::NovelReader {
+        series_path: series_path.clone(),
+        chapter_path: chapter_path.clone(),
+    });
+    load_novel_chapter_async(series_path, chapter_path, true);
+}
+
+pub fn switch_novel_chapter(chapter_path: String) {
+    let series_path = reader_series_sig().get_untracked().0;
+    if series_path.is_empty() {
+        return;
+    }
+    reader_flush_progress();
+    batch(|| {
+        reader_chapter_sig().set(ReaderChapterState(chapter_path.clone()));
+        novel_char_offset_sig().set(NovelCharOffsetState(0));
+        reader_cp_sig().set(ReaderChapterPickerState(false));
+        route_sig().set(ActiveRoute(Route::NovelReader {
+            series_path: series_path.clone(),
+            chapter_path: chapter_path.clone(),
+        }));
+    });
+    load_novel_chapter_async(series_path, chapter_path, false);
+}
+
+pub fn novel_prev_chapter() {
+    let idx = reader_chapter_idx_sig().get_untracked().0;
+    if idx == 0 {
+        return;
+    }
+    let next_ch = reader_chapters_sig()
+        .with_untracked(|c| c.0.get(idx - 1).map(|ch| ch.path.clone()));
+    if let Some(p) = next_ch {
+        switch_novel_chapter(p);
+    }
+}
+
+pub fn novel_next_chapter() {
+    let idx = reader_chapter_idx_sig().get_untracked().0;
+    let next_ch = reader_chapters_sig()
+        .with_untracked(|c| c.0.get(idx + 1).map(|ch| ch.path.clone()));
+    if let Some(p) = next_ch {
+        switch_novel_chapter(p);
+    }
+}
+
+pub fn set_novel_char_offset(offset: usize) {
+    novel_char_offset_sig().set(NovelCharOffsetState(offset));
+    reader_page_sig().set(ReaderPageState(offset));
+    schedule_debounced_progress_save();
+}
+
+fn load_novel_chapter_async(series_path: String, chapter_path: String, restore_progress: bool) {
+    let Some(db_arc) = current_db() else {
+        reader_loading_sig().set(ReaderLoadingState(false));
+        return;
+    };
+    reader_loading_sig().set(ReaderLoadingState(true));
+    novel_error_sig().set(NovelErrorState(None));
+    let sr_clone = series_path.clone();
+    let ch_clone = chapter_path.clone();
+
+    spawn_root(async move {
+        let data = blocking(move || {
+            let db_guard = db_arc.lock();
+            let rec = operations::get_series(&db_guard, &sr_clone);
+            let chapters: Vec<ChapterSummary> = rec
+                .as_ref()
+                .map(|r| {
+                    r.chapters
+                        .iter()
+                        .map(|c| ChapterSummary {
+                            name: c.name.clone(),
+                            path: c.path.clone(),
+                            images: c.images.clone(),
+                            image_count: c.image_count,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let start_offset = if restore_progress && !sr_clone.is_empty() {
+                operations::get_reading_progress(&db_guard, &sr_clone)
+                    .ok()
+                    .flatten()
+                    .filter(|p| p.chapter_path == ch_clone)
+                    .map(|p| p.page_index as usize)
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            drop(db_guard);
+
+            let blocks_res = scanner::novel::load_novel_chapter(&ch_clone);
+            (chapters, blocks_res, start_offset)
+        })
+        .await;
+
+        if reader_chapter_sig().get_untracked().0 != chapter_path {
+            return;
+        }
+
+        let Ok((chapters, blocks_res, start_offset)) = data else {
+            reader_loading_sig().set(ReaderLoadingState(false));
+            return;
+        };
+        let idx = chapters
+            .iter()
+            .position(|c| c.path == chapter_path)
+            .unwrap_or(0);
+
+        match blocks_res {
+            Ok(blocks) => {
+                // Preload any inline EPUB illustrations so they render crisply immediately.
+                for b in &blocks {
+                    if let NovelBlock::Illustration { src, .. } = b {
+                        request_image(src);
+                    }
+                }
+                batch(|| {
+                    reader_chapters_sig().set(ReaderChaptersState(chapters));
+                    reader_chapter_idx_sig().set(ReaderChapterIdxState(idx));
+                    novel_blocks_sig().set(NovelBlocksState(blocks));
+                    novel_char_offset_sig().set(NovelCharOffsetState(start_offset));
+                    reader_page_sig().set(ReaderPageState(start_offset));
+                    novel_error_sig().set(NovelErrorState(None));
+                    reader_loading_sig().set(ReaderLoadingState(false));
+                });
+                reader_flush_progress();
+            }
+            Err(err) => {
+                batch(|| {
+                    reader_chapters_sig().set(ReaderChaptersState(chapters));
+                    reader_chapter_idx_sig().set(ReaderChapterIdxState(idx));
+                    novel_blocks_sig().set(NovelBlocksState(Vec::new()));
+                    novel_error_sig().set(NovelErrorState(Some(err)));
+                    reader_loading_sig().set(ReaderLoadingState(false));
+                });
+            }
+        }
+    });
 }
 
 pub fn about_open() -> bool {
@@ -1884,6 +2138,7 @@ mod tests {
                 is_favorite: false,
                 status: ReadingStatus::Completed,
                 summary: None,
+                media_kind: MediaKind::Comic,
             },
             SeriesSummary {
                 path: "/c/2".into(),
@@ -1893,6 +2148,7 @@ mod tests {
                 is_favorite: true,
                 status: ReadingStatus::WantToRead,
                 summary: None,
+                media_kind: MediaKind::Comic,
             },
             SeriesSummary {
                 path: "/c/1".into(),
@@ -1902,6 +2158,7 @@ mod tests {
                 is_favorite: true,
                 status: ReadingStatus::OnHold,
                 summary: None,
+                media_kind: MediaKind::Comic,
             },
         ]
     }

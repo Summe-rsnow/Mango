@@ -275,6 +275,16 @@ fn filter_and_sort_bar(is_favorites: bool) -> impl IntoElement {
                             || store::set_status_filter(LibraryFilter::All),
                         ))
                         .child(filter_chip(
+                            || store::status_filter() == LibraryFilter::Comics,
+                            move || SharedString::from(t("LibraryFilterComics")),
+                            || store::set_status_filter(LibraryFilter::Comics),
+                        ))
+                        .child(filter_chip(
+                            || store::status_filter() == LibraryFilter::Novels,
+                            move || SharedString::from(t("LibraryFilterNovels")),
+                            || store::set_status_filter(LibraryFilter::Novels),
+                        ))
+                        .child(filter_chip(
                             || store::status_filter() == LibraryFilter::WantToRead,
                             move || SharedString::from(t("LibraryFilterWantToRead")),
                             || store::set_status_filter(LibraryFilter::WantToRead),

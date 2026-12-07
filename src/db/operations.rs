@@ -11,12 +11,19 @@ fn to_bytes<T: serde::Serialize>(v: &T) -> Vec<u8> {
         .expect("bincode serialization failed")
 }
 
-fn from_bytes<T: serde::de::DeserializeOwned + Default>(bytes: &[u8]) -> T {
-    bincode::serde::decode_from_slice(bytes, bincode::config::standard())
+fn from_series_bytes(bytes: &[u8]) -> SeriesRecord {
+    bincode::serde::decode_from_slice::<SeriesRecord, _>(bytes, bincode::config::standard())
         .map(|(v, _)| v)
+        .or_else(|_| {
+            bincode::serde::decode_from_slice::<SeriesRecordV1, _>(
+                bytes,
+                bincode::config::standard(),
+            )
+            .map(|(v, _)| SeriesRecord::from(v))
+        })
         .unwrap_or_else(|e| {
             log::warn!("bincode deserialization failed (using defaults): {e}");
-            T::default()
+            SeriesRecord::default()
         })
 }
 
@@ -27,7 +34,7 @@ fn map_err(e: impl std::fmt::Display) -> String {
 pub fn get_series(db: &Database, path: &str) -> Option<SeriesRecord> {
     let tx = db.begin_read().ok()?;
     let table = tx.open_table(SERIES_TABLE).ok()?;
-    table.get(path).ok()?.map(|v| from_bytes(v.value()))
+    table.get(path).ok()?.map(|v| from_series_bytes(v.value()))
 }
 
 pub fn get_all_series(db: &Database) -> Result<Vec<SeriesRecord>, String> {
@@ -36,7 +43,7 @@ pub fn get_all_series(db: &Database) -> Result<Vec<SeriesRecord>, String> {
     let mut result = Vec::new();
     for entry in table.iter().map_err(map_err)? {
         let (_key, value) = entry.map_err(map_err)?;
-        result.push(from_bytes(value.value()));
+        result.push(from_series_bytes(value.value()));
     }
     Ok(result)
 }
@@ -67,7 +74,7 @@ pub fn update_series<F: FnMut(&mut SeriesRecord)>(
             .map_err(map_err)?
             .map(|g| g.value().to_vec());
         if let Some(data) = bytes {
-            let mut record: SeriesRecord = from_bytes(&data);
+            let mut record: SeriesRecord = from_series_bytes(&data);
             updater(&mut record);
             table
                 .insert(record.path.as_str(), to_bytes(&record).as_slice())
@@ -210,7 +217,7 @@ pub fn batch_update<F: FnMut(&mut SeriesRecord)>(
                 .map_err(map_err)?
                 .map(|g| g.value().to_vec());
             if let Some(data) = bytes {
-                let mut record: SeriesRecord = from_bytes(&data);
+                let mut record: SeriesRecord = from_series_bytes(&data);
                 updater(&mut record);
                 table
                     .insert(record.path.as_str(), to_bytes(&record).as_slice())

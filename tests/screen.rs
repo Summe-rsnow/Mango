@@ -254,7 +254,7 @@ fn shell_sidebar_locale_switch_theme_and_about_dialog() -> Result<(), String> {
     assert!(app.screen().shows("Mango"));
     assert!(app.screen().shows(concat!("v", env!("CARGO_PKG_VERSION"))));
     assert!(app.screen().shows("漫画系列"));
-    assert!(app.screen().shows("漫画库"));
+    assert!(app.screen().shows("书库"));
     assert!(app.screen().shows("收藏"));
     assert!(app.screen().shows("设置"));
     assert!(app.screen().shows("尚未配置漫画目录"));
@@ -308,7 +308,7 @@ fn shell_sidebar_locale_switch_theme_and_about_dialog() -> Result<(), String> {
     assert!(app.screen().shows("Check for updates"));
     assert!(app.screen().shows("Open GitHub Releases"));
     assert!(!app.screen().shows("版本更新"));
-    assert!(!app.screen().shows("轻量高性能原生本地漫画阅读器"));
+    assert!(!app.screen().shows("轻量高性能原生本地漫画与小说阅读器"));
     app.press("Close")?;
     app.wait_for_gone("Updates", Duration::from_secs(2))?;
 
@@ -319,13 +319,13 @@ fn shell_sidebar_locale_switch_theme_and_about_dialog() -> Result<(), String> {
     // Switch back to zh-CN via sidebar language button and verify About dialog flips back too
     app.press("label:Language")?;
     app.wait_for("漫画系列")?;
-    assert!(app.screen().shows("漫画库"));
+    assert!(app.screen().shows("书库"));
     assert!(app.screen().shows("收藏"));
     assert!(app.screen().shows("设置"));
     assert!(app.screen().shows("尚未配置漫画目录"));
     app.press("label:关于")?;
     app.wait_for("版本更新")?;
-    assert!(app.screen().shows("轻量高性能原生本地漫画阅读器"));
+    assert!(app.screen().shows("轻量高性能原生本地漫画与小说阅读器"));
     app.press("关闭")?;
     app.wait_for_gone("版本更新", Duration::from_secs(2))?;
 
@@ -532,7 +532,7 @@ fn removing_root_dir_in_settings_removes_series_from_library() -> Result<(), Str
     app.wait_for("尚未添加漫画目录")?;
 
     // Return to Library: removed root's series must be gone and empty state restored
-    app.press("label:漫画库")?;
+    app.press("label:书库")?;
     app.wait_for("尚未配置漫画目录")?;
     assert!(!app.screen().shows("Alpha Manga"));
     assert!(!app.screen().shows("Beta Archive"));

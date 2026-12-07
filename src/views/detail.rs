@@ -428,6 +428,7 @@ fn inline_edit_form() -> impl IntoElement {
         status: ReadingStatus::None,
         is_favorite: false,
         chapters: Vec::new(),
+        media_kind: crate::db::models::MediaKind::Comic,
     });
 
     let series_path = initial.path;

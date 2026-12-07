@@ -40,7 +40,10 @@ pub fn screen() -> impl IntoElement {
         let win_chrome = win.clone();
         let reader_chrome_active = stored(false);
         effect(move || {
-            let in_reader = matches!(store::route(), Route::Reader { .. });
+            let in_reader = matches!(
+                store::route(),
+                Route::Reader { .. } | Route::NovelReader { .. }
+            );
             if in_reader == reader_chrome_active.get() {
                 return;
             }
@@ -78,7 +81,10 @@ pub fn screen() -> impl IntoElement {
 
     // Non-reader global shortcuts (auto-cleaned when entering Reader).
     effect(move || {
-        if matches!(store::route(), Route::Reader { .. }) {
+        if matches!(
+            store::route(),
+            Route::Reader { .. } | Route::NovelReader { .. }
+        ) {
             return;
         }
         on_key_with(
@@ -123,14 +129,22 @@ pub fn screen() -> impl IntoElement {
     let any_modal_open = move || {
         store::about_open() || store::quick_edit_open() || store::cover_picker_open()
     };
-    let is_reader = move || matches!(store::route(), Route::Reader { .. });
+    let is_reader = move || {
+        matches!(
+            store::route(),
+            Route::Reader { .. } | Route::NovelReader { .. }
+        )
+    };
+    let is_novel_reader = move || matches!(store::route(), Route::NovelReader { .. });
     let win_reader = win.clone();
 
     view()
         .flex_1()
         .relative()
         .bg(move || {
-            if is_reader() {
+            if is_novel_reader() {
+                color(store::settings().novel_theme.bg_token())
+            } else if is_reader() {
                 AdaptiveColor::from(color("reader-canvas").dark)
             } else {
                 theme().background
@@ -139,7 +153,14 @@ pub fn screen() -> impl IntoElement {
         .text_color(move || theme().foreground)
         .child(
             when(is_reader, move || {
-                views::reader_screen(win_reader.clone())
+                let win_r = win_reader.clone();
+                when(is_novel_reader, move || {
+                    views::novel_reader_screen(win_r.clone())
+                })
+                .otherwise({
+                    let win_c = win_reader.clone();
+                    move || views::reader_screen(win_c.clone())
+                })
             })
             .otherwise(|| {
                 view()
@@ -179,7 +200,7 @@ fn title_bar() -> impl IntoElement {
                     .map(|d| d.name)
                     .unwrap_or_else(|| t("LibrarySeriesHeader").to_owned()),
                 Route::Settings => t("SettingsTitle").to_owned(),
-                Route::Reader { .. } => String::new(),
+                Route::Reader { .. } | Route::NovelReader { .. } => String::new(),
             })
             .number_of_lines(1)
             .text_xs()

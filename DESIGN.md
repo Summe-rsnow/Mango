@@ -2,7 +2,7 @@
 
 ## 1. Product Purpose & Targets
 
-**Mango** (`nsh-app-mango`) is a lightweight, high-performance native desktop local manga & comic reader built on **Native Shell (NSH 0.7.2)** and **`Bento` (`v1.4.0`)**.
+**Mango** (`nsh-app-mango`) is a lightweight, high-performance native desktop local manga & novel reader built on **Native Shell (NSH 0.8.0)** and **`Bento` (`v1.6.0`)**.
 
 - **Primary target**: Windows desktop (`minSize: 900x600`, hidden `48px` native title bar, pointer + keyboard-first workflow, bilingual `zh-CN` / `en-US`).
 - **Secondary compatibility**: macOS and Linux desktop targets compile cleanly with cross-platform directory pickers and file-manager integration (`bento::shell::open_directory`).
@@ -149,6 +149,8 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
 | **Immersive Reader** | Center page indicator (`current / total`) press & Page Jump popover | Button hover wash (`instant`) + press scale `0.97` (`fast`); `styled_popover` origin-anchored scale (`0.96 -> 1.0`) & fade (`instant`) | Instant wash/show/hide, no scale | [ ] |
 | **Immersive Reader** | Chapter Picker & Quick Settings popovers open / close | `bento::ui::styled_popover` origin-anchored scale (`0.96 -> 1.0`) & fade (`instant`) | Instant show/hide | [ ] |
 | **Immersive Reader** | Zoom (`+`/`-`/Ctrl+Wheel) & drag pan | Direct 1:1 pointer tracking during drag (`pan_x`/`pan_y` set immediately); zoom step transition (`fast`) | Instant zoom step | [ ] |
+| **Novel Reader (`novel_reader.rs`)** | Page flip (`Slide` / `Cover` with spine shadow / `Fade`) | Native compositor `AnimatedValue::timing` (`base` 240ms / 260ms Cover / 200ms Fade, ease-out) on `bind_translate_x` & `bind_opacity` | Instant page swap (`reduce_motion()`) | [x] |
+| **Novel Reader (`novel_reader.rs`)** | Inline EPUB illustration lightbox & theme/typography popovers | `styled_popover` origin-anchored scale & fade (`instant`); full-window scrim lightbox | Instant show/hide | [x] |
 | **Modals (`dialogs/`)** | Quick Edit, Cover Picker, About / Update dialogs | `bento::ui::modal_dialog` scrim fade + surface rise (`8pt`, `slow`, ease-out) | Instant appear/dismiss | [ ] |
 | **Context Menu** | Right-click menu on SeriesCard | `bento::ui::styled_context_menu` anchored popup scale + fade (`fast`) | Instant appear/dismiss | [ ] |
 | **Notice Toast** | Scan complete / error / saved toast | `bento::ui::notice_toast` bottom-edge reveal (`base`, ease-out) | Instant appear/dismiss | [ ] |

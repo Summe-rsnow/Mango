@@ -1,6 +1,7 @@
-//! Local comic library scanner (folders, flat single-chapter directories, mixed CBZ/ZIP archives).
+//! Local comic & novel library scanner (comic folders, CBZ/ZIP archives, `.epub` & `.txt` novels).
 
 pub mod archive;
+pub mod novel;
 
 use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
@@ -72,9 +73,14 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
-fn chapters_to_records(series_path: &str) -> Vec<ChapterRecord> {
-    scan_series(series_path)
-        .into_iter()
+fn chapters_to_records(series_path: &str, media_kind: MediaKind) -> Vec<ChapterRecord> {
+    let list = match media_kind {
+        MediaKind::Comic => scan_series(series_path),
+        MediaKind::Novel => scan_novel_series(series_path)
+            .map(|n| n.chapters)
+            .unwrap_or_default(),
+    };
+    list.into_iter()
         .map(|c| ChapterRecord {
             name: c.name,
             path: c.path,
@@ -82,6 +88,24 @@ fn chapters_to_records(series_path: &str) -> Vec<ChapterRecord> {
             images: c.images,
         })
         .collect()
+}
+
+/// Scans a single novel file (`.epub` / `.txt`) or `.txt` folder into [`novel::ScannedNovel`].
+pub fn scan_novel_series(path: &str) -> Option<novel::ScannedNovel> {
+    let p = Path::new(path);
+    if p.is_file() {
+        if novel::is_epub(path) {
+            return novel::scan_epub_file(path);
+        }
+        if novel::is_txt(path) {
+            return novel::scan_txt_file(path);
+        }
+        return None;
+    }
+    if p.is_dir() {
+        return novel::scan_txt_folder(path);
+    }
+    None
 }
 
 /// Scans a single series directory (or archive file path) into ordered [`ChapterSummary`] entries.
@@ -191,7 +215,7 @@ pub fn scan_series(series_dir: &str) -> Vec<ChapterSummary> {
     }
 }
 
-/// Scans all `root_dirs` for comic series directories.
+/// Scans all `root_dirs` for comic series directories and local novel files/folders.
 pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
     let mut result = Vec::new();
     for root in root_dirs {
@@ -208,35 +232,89 @@ pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if !path.is_dir() {
-                continue;
-            }
             let Some(path_str) = path.to_str().map(str::to_owned) else {
                 log::warn!("non-UTF-8 path skipped");
                 continue;
             };
-            let chapters = scan_series(&path_str);
-            if chapters.is_empty() {
+            if path.is_file() {
+                if novel::is_novel_file(&path_str) {
+                    if let Some(scanned) = scan_novel_series(&path_str) {
+                        if !scanned.chapters.is_empty() {
+                            result.push(SeriesSummary {
+                                path: path_str,
+                                name: scanned.name,
+                                chapter_count: scanned.chapters.len(),
+                                cover_path: scanned.cover_path,
+                                is_favorite: false,
+                                status: ReadingStatus::None,
+                                summary: scanned.summary,
+                                media_kind: MediaKind::Novel,
+                            });
+                        }
+                    }
+                } else if archive::is_archive(&path_str) {
+                    let chapters = scan_series(&path_str);
+                    if !chapters.is_empty() {
+                        let cover = chapters.first().and_then(|c| c.images.first().cloned());
+                        let name = path
+                            .file_stem()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or("")
+                            .to_owned();
+                        result.push(SeriesSummary {
+                            path: path_str,
+                            name,
+                            chapter_count: chapters.len(),
+                            cover_path: cover,
+                            is_favorite: false,
+                            status: ReadingStatus::None,
+                            summary: None,
+                            media_kind: MediaKind::Comic,
+                        });
+                    }
+                }
                 continue;
             }
-            let cover = chapters.first().and_then(|c| c.images.first().cloned());
-            let name = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .unwrap_or("")
-                .to_owned();
-            result.push(SeriesSummary {
-                path: path_str,
-                name,
-                chapter_count: chapters.len(),
-                cover_path: cover,
-                is_favorite: false,
-                status: ReadingStatus::None,
-                summary: None,
-            });
+            if !path.is_dir() {
+                continue;
+            }
+            let chapters = scan_series(&path_str);
+            if !chapters.is_empty() {
+                let cover = chapters.first().and_then(|c| c.images.first().cloned());
+                let name = path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or("")
+                    .to_owned();
+                result.push(SeriesSummary {
+                    path: path_str,
+                    name,
+                    chapter_count: chapters.len(),
+                    cover_path: cover,
+                    is_favorite: false,
+                    status: ReadingStatus::None,
+                    summary: None,
+                    media_kind: MediaKind::Comic,
+                });
+                continue;
+            }
+            if let Some(scanned) = novel::scan_txt_folder(&path_str) {
+                if !scanned.chapters.is_empty() {
+                    result.push(SeriesSummary {
+                        path: path_str,
+                        name: scanned.name,
+                        chapter_count: scanned.chapters.len(),
+                        cover_path: scanned.cover_path,
+                        is_favorite: false,
+                        status: ReadingStatus::None,
+                        summary: scanned.summary,
+                        media_kind: MediaKind::Novel,
+                    });
+                }
+            }
         }
     }
-    log::info!("library scan complete: {} series", result.len());
+    log::info!("library scan complete: {} items", result.len());
     result
 }
 
@@ -260,7 +338,7 @@ pub fn merge_into_db(
         if !seen.insert(s.path.clone()) {
             continue;
         }
-        let chapters = chapters_to_records(&s.path);
+        let chapters = chapters_to_records(&s.path, s.media_kind);
         if let Some(mut existing) = existing_map.remove(&s.path) {
             let keep_custom = existing.cover_path.as_deref().is_some_and(|p| {
                 p.contains("::") || Path::new(p).exists()
@@ -268,23 +346,37 @@ pub fn merge_into_db(
             if !keep_custom && s.cover_path.is_some() {
                 existing.cover_path = s.cover_path.clone();
             }
+            existing.media_kind = s.media_kind;
             existing.chapters = chapters;
             existing.last_scanned = chrono::Utc::now().to_rfc3339();
             new_records.push(existing);
         } else {
+            let epub_meta = if s.media_kind == MediaKind::Novel && novel::is_epub(&s.path) {
+                novel::scan_epub_file(&s.path)
+            } else {
+                None
+            };
             new_records.push(SeriesRecord {
                 path: s.path.clone(),
                 name: s.name.clone(),
-                author: None,
+                author: epub_meta.as_ref().and_then(|m| m.author.clone()),
                 language: None,
-                r#type: None,
+                r#type: if s.media_kind == MediaKind::Novel {
+                    Some("Novel".to_owned())
+                } else {
+                    None
+                },
                 tags: Vec::new(),
-                summary: None,
+                summary: s
+                    .summary
+                    .clone()
+                    .or_else(|| epub_meta.and_then(|m| m.summary)),
                 cover_path: s.cover_path.clone(),
                 status: ReadingStatus::None,
                 is_favorite: false,
                 chapters,
                 last_scanned: chrono::Utc::now().to_rfc3339(),
+                media_kind: s.media_kind,
             });
             added += 1;
         }

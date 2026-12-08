@@ -667,34 +667,34 @@ fn reader_stays_dark_when_outer_theme_is_light() -> Result<(), String> {
     app.wait_for_gone("正在扫描...", Duration::from_secs(3))?;
     app.wait_for("1 / 4")?;
 
-    // Canvas, top bar, bottom pill, and page text now follow the active Light theme palette
+    // Canvas, top bar, bottom pill, and page text stay dark (Mochi v1.1.0 reader_dark/reader_color)
     assert_eq!(
         app.screen()
             .view_style("id:reader-canvas")?
             .and_then(|s| s.background_color),
-        Some(0xf2f5_faff)
+        Some(0x090b_10ff)
     );
     assert_eq!(
         app.screen()
             .view_style("id:reader-hud-top")?
             .and_then(|s| s.background_color),
-        Some(0xffff_ffeb)
+        Some(0x1116_20e6)
     );
     assert_eq!(
         app.screen()
             .view_style("id:reader-hud-bottom")?
             .and_then(|s| s.background_color),
-        Some(0xffff_ffeb)
+        Some(0x1116_20e6)
     );
     assert_eq!(
         app.screen()
             .span_style("id:reader-hud-bottom >> text:1 / 4")?
             .color
             .0,
-        0x1f1f_1fff
+        0xf1f5_f9ff
     );
 
-    // Quick Settings popover & segmented items follow the active Light theme palette
+    // Quick Settings popover & segmented items stay dark
     app.press("label:阅读器设置")?;
     app.wait_for("id:reader-quick-settings-popup")?;
     assert_eq!(
@@ -702,19 +702,19 @@ fn reader_stays_dark_when_outer_theme_is_light() -> Result<(), String> {
             .span_style("id:reader-quick-settings-popup >> text:阅读器设置")?
             .color
             .0,
-        0x1f1f_1fff
+        0xf1f5_f9ff
     );
     assert_eq!(
         app.screen()
             .span_style("id:reader-quick-settings-popup >> text:滚动")?
             .color
             .0,
-        0x041e_49ff
+        0xd3e3_fdff
     );
     app.press_key("escape")?;
     app.wait_for_gone("id:reader-quick-settings-popup", Duration::from_secs(2))?;
 
-    // Chapter Picker active row uses light primary-foreground (#ffffff)
+    // Chapter Picker active row uses dark primary-foreground (#062e6f)
     app.press("label:章节目录")?;
     app.wait_for("id:reader-chapter-picker-popup")?;
     assert_eq!(
@@ -722,25 +722,25 @@ fn reader_stays_dark_when_outer_theme_is_light() -> Result<(), String> {
             .span_style("id:reader-chapter-picker-popup >> text:Vol 01")?
             .color
             .0,
-        0xffff_ffff
+        0x062e_6fff
     );
     app.press_key("escape")?;
     app.wait_for_gone("id:reader-chapter-picker-popup", Duration::from_secs(2))?;
 
-    // Page Jump popover input & confirm button use light background (#f8fafd) and light primary (#1a73e8)
+    // Page Jump popover input & confirm button use dark background (#0e1117) and dark primary (#8ab4f8)
     app.press("id:reader-page-indicator")?;
     app.wait_for("id:reader-page-jump-popup")?;
     assert_eq!(
         app.screen()
             .view_style("id:reader-page-jump-input")?
             .and_then(|s| s.background_color),
-        Some(0xf8fa_fdff)
+        Some(0x0e11_17ff)
     );
     assert_eq!(
         app.screen()
             .view_style("id:reader-page-jump-confirm")?
             .and_then(|s| s.background_color),
-        Some(0x1a73_e8ff)
+        Some(0x8ab4_f8ff)
     );
 
     Ok(())
@@ -862,6 +862,50 @@ fn novel_detail_renders_chapter_list_and_char_counts() -> Result<(), String> {
     // Novel detail should show character counts ("字") rather than comic page counts ("1 页")
     assert!(!app.screen().matches("text:1 页")?);
     assert!(!app.screen().matches("text:2 话")?);
+
+    Ok(())
+}
+
+#[test]
+fn settings_accent_color_and_reader_status_bar_persist() -> Result<(), String> {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let db_path = dir.path().join("mango.redb");
+
+    {
+        let mut app = start_isolated(db_path.clone(), None)?;
+        app.press("label:设置")?;
+        app.wait_for("主题强调色")?;
+        assert!(app.screen().matches("text:阅读器底部状态栏")?);
+
+        // Select Sakura accent preset & toggle reader status bar off
+        app.press("label:樱花粉")?;
+        app.press("label:阅读器底部状态栏")?;
+    }
+
+    // Verify persisted values in mango.redb directly
+    {
+        let db = nsh_app_mango::db::open_at(&db_path)?;
+        let saved = nsh_app_mango::db::operations::get_settings(&db)?;
+        assert_eq!(saved.accent_color, "sakura");
+        assert!(!saved.reader_show_status_bar);
+        assert_eq!(saved.novel_vertical_padding, 12);
+        assert_eq!(saved.novel_paragraph_spacing, 12);
+    }
+
+    // Reopen from same redb, verify UI still loads cleanly, and reset accent to default
+    {
+        let mut app = start_isolated(db_path.clone(), None)?;
+        app.press("label:设置")?;
+        app.wait_for("主题强调色")?;
+        app.press("label:默认")?;
+    }
+
+    {
+        let db = nsh_app_mango::db::open_at(&db_path)?;
+        let saved = nsh_app_mango::db::operations::get_settings(&db)?;
+        assert_eq!(saved.accent_color, "default");
+        assert!(!saved.reader_show_status_bar);
+    }
 
     Ok(())
 }

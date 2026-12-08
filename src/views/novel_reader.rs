@@ -25,6 +25,8 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
                 font_size: s.novel_font_size,
                 line_height_pct: s.novel_line_height_pct,
                 padding: s.novel_padding,
+                vertical_padding: s.novel_vertical_padding,
+                paragraph_spacing: s.novel_paragraph_spacing,
                 columns: s.novel_columns,
                 convert_sc: s.novel_convert_sc,
             }
@@ -34,8 +36,12 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
         set_font_size: Rc::new(store::set_novel_font_size),
         set_line_height_pct: Rc::new(store::set_novel_line_height_pct),
         set_padding: Rc::new(store::set_novel_padding),
+        set_vertical_padding: Rc::new(store::set_novel_vertical_padding),
+        set_paragraph_spacing: Rc::new(store::set_novel_paragraph_spacing),
         set_columns: Rc::new(store::set_novel_columns),
         set_convert_sc: Rc::new(store::set_novel_convert_sc),
+        show_status_bar: Rc::new(store::reader_show_status_bar),
+        set_show_status_bar: Rc::new(store::set_reader_show_status_bar),
         chapters: Rc::new(|| {
             store::reader_chapters()
                 .into_iter()

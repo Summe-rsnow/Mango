@@ -67,6 +67,40 @@ pub fn load_image_src(path: &str) -> Result<ImageSrc, String> {
     Ok(ImageSrc::from(clean_canonical_path(&canonical)).size(size(px(width), px(height))))
 }
 
+/// Reads raw image bytes from a local disk path or `archive_path::inner_path` entry.
+pub fn read_image_bytes(path: &str) -> Result<Vec<u8>, String> {
+    if path.trim().is_empty() {
+        return Err("Empty image path".to_owned());
+    }
+    if let Some((archive_path, inner_path)) = path.split_once("::") {
+        let data = archive::read_archive_image(archive_path, inner_path)?;
+        if data.len() as u64 > MAX_IMAGE_SIZE {
+            return Err(format!(
+                "Image too large ({} MB, max {} MB)",
+                data.len() / (1024 * 1024),
+                MAX_IMAGE_SIZE / (1024 * 1024)
+            ));
+        }
+        return Ok(data);
+    }
+    let canonical = Path::new(path)
+        .canonicalize()
+        .map_err(|_| format!("Invalid image path: {path}"))?;
+    let meta =
+        std::fs::metadata(&canonical).map_err(|_| format!("Image not found: {path}"))?;
+    if !meta.is_file() {
+        return Err(format!("Image path is not a file: {path}"));
+    }
+    if meta.len() > MAX_IMAGE_SIZE {
+        return Err(format!(
+            "Image too large ({} MB, max {} MB)",
+            meta.len() / (1024 * 1024),
+            MAX_IMAGE_SIZE / (1024 * 1024)
+        ));
+    }
+    std::fs::read(&canonical).map_err(|e| format!("Failed to read image: {e}"))
+}
+
 /// Clears the bounded archive data-URI LRU cache.
 pub fn clear_cache() {
     ARCHIVE_CACHE.lock().clear();
@@ -123,6 +157,12 @@ mod tests {
         let src2 = load_image_src(&archive_key).unwrap();
         assert_eq!(src, src2);
         assert_eq!(cache_len(), 1);
+
+        assert_eq!(
+            read_image_bytes(&disk_img.to_string_lossy()).unwrap(),
+            minimal_png_header(640, 960)
+        );
+        assert_eq!(read_image_bytes(&archive_key).unwrap(), archive_bytes);
 
         clear_cache();
         assert_eq!(cache_len(), 0);

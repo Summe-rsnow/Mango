@@ -227,7 +227,7 @@ pub fn screen() -> impl IntoElement {
             if is_novel_reader() {
                 color(store::settings().novel_theme.bg_token())
             } else if is_reader() {
-                color("reader-canvas")
+                AdaptiveColor::from(color("reader-canvas").dark)
             } else {
                 theme().background
             }

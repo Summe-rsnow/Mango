@@ -646,6 +646,14 @@ pub fn init_with_db_path(db_path: Option<PathBuf>) {
                 last_collection_sig().set(LastCollectionRoute(Route::Library));
             });
             loaded_settings.theme.apply();
+            if !loaded_settings.accent_color.is_empty()
+                && !loaded_settings.accent_color.eq_ignore_ascii_case("default")
+            {
+                let _ = bento::theme_accent::apply_accent_theme(
+                    crate::MANGO_THEME_JSON,
+                    &loaded_settings.accent_color,
+                );
+            }
             let guard = arc.lock();
             reload_from_db_handle(&guard);
         }
@@ -1811,6 +1819,34 @@ pub fn set_theme_mode(mode: ThemeMode) {
     update_settings_and_persist(|s| s.theme = mode);
 }
 
+pub fn accent_color() -> String {
+    settings_sig().get().0.accent_color
+}
+
+pub fn set_accent_color(accent: String) {
+    let trimmed = accent.trim().to_owned();
+    if trimmed.is_empty() {
+        return;
+    }
+    let resolved = if trimmed.eq_ignore_ascii_case("default") {
+        "default".to_owned()
+    } else if bento::theme_accent::resolve_accent_hex(&trimmed).is_some() {
+        trimmed
+    } else {
+        return;
+    };
+    update_settings_and_persist(|s| s.accent_color = resolved.clone());
+    let _ = bento::theme_accent::apply_accent_theme(crate::MANGO_THEME_JSON, &resolved);
+}
+
+pub fn reader_show_status_bar() -> bool {
+    settings_sig().get().0.reader_show_status_bar
+}
+
+pub fn set_reader_show_status_bar(visible: bool) {
+    update_settings_and_persist(|s| s.reader_show_status_bar = visible);
+}
+
 pub fn close_behavior() -> crate::db::models::CloseBehavior {
     settings_sig().get().0.close_behavior
 }
@@ -1928,19 +1964,130 @@ pub fn set_novel_columns(cols: NovelColumns) {
 }
 
 pub fn set_novel_font_size(size: u32) {
-    update_settings_and_persist(|s| s.novel_font_size = size.clamp(14, 32));
+    update_settings_and_persist(|s| s.novel_font_size = size.clamp(10, 40));
 }
 
 pub fn set_novel_line_height_pct(pct: u32) {
-    update_settings_and_persist(|s| s.novel_line_height_pct = pct.clamp(130, 240));
+    update_settings_and_persist(|s| s.novel_line_height_pct = pct.clamp(110, 300));
 }
 
 pub fn set_novel_padding(pad: u32) {
-    update_settings_and_persist(|s| s.novel_padding = pad.clamp(16, 320));
+    update_settings_and_persist(|s| s.novel_padding = pad.clamp(4, 320));
+}
+
+pub fn set_novel_vertical_padding(pad: u32) {
+    update_settings_and_persist(|s| s.novel_vertical_padding = pad.clamp(4, 80));
+}
+
+pub fn set_novel_paragraph_spacing(gap: u32) {
+    update_settings_and_persist(|s| s.novel_paragraph_spacing = gap.clamp(0, 36));
 }
 
 pub fn set_novel_convert_sc(enabled: bool) {
     update_settings_and_persist(|s| s.novel_convert_sc = enabled);
+}
+
+fn sanitize_filename_segment(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| match c {
+            '<' | '>' | ':' | '"' | '/' | '\\' | '|' | '?' | '*' => '_',
+            c if c.is_control() => '_',
+            c => c,
+        })
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "page".to_owned()
+    } else {
+        trimmed.chars().take(60).collect()
+    }
+}
+
+fn image_ext_from_bytes(bytes: &[u8]) -> &'static str {
+    match image_loader::mime_from_bytes(bytes) {
+        "image/png" => "png",
+        "image/webp" => "webp",
+        "image/gif" => "gif",
+        "image/bmp" => "bmp",
+        "image/avif" => "avif",
+        _ => "jpg",
+    }
+}
+
+/// Saves the comic page at `page_idx` (disk file or CBZ/ZIP archive entry) via a Save dialog.
+pub fn save_reader_page_image(page_idx: usize) {
+    let Some(img_path) = reader_images_sig().with_untracked(|imgs| imgs.0.get(page_idx).cloned())
+    else {
+        return;
+    };
+    let series_name = detail_sig()
+        .with_untracked(|d| d.0.as_ref().map(|s| s.name.clone()))
+        .unwrap_or_else(|| {
+            let sp = reader_series_sig().get_untracked().0;
+            std::path::Path::new(&sp)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "mango".to_owned())
+        });
+    let ch_name = reader_current_chapter_name();
+    let is_zh = locale_sig().get_untracked().0 == Locale::ZhCn;
+
+    spawn_root(async move {
+        let path_bg = img_path.clone();
+        let bytes_res = blocking(move || image_loader::read_image_bytes(&path_bg)).await;
+        let bytes = match bytes_res {
+            Ok(Ok(b)) if !b.is_empty() => b,
+            Ok(Err(e)) => {
+                notices().notify_bad(if is_zh {
+                    format!("读取图片失败：{e}")
+                } else {
+                    format!("Failed to read image: {e}")
+                });
+                return;
+            }
+            _ => {
+                notices().notify_bad(if is_zh {
+                    "图片尚未加载完成"
+                } else {
+                    "Image not loaded yet"
+                });
+                return;
+            }
+        };
+
+        let ext = image_ext_from_bytes(&bytes);
+        let safe_series = sanitize_filename_segment(&series_name);
+        let safe_ch = sanitize_filename_segment(&ch_name);
+        let filename = format!("{safe_series}_{safe_ch}_p{:03}.{ext}", page_idx + 1);
+
+        let dialog = nsh_core::file_dialog::SaveDialog::new()
+            .file_name(&filename)
+            .filter(nsh_core::file_dialog::FileFilter::new(
+                "Image",
+                [ext, "jpg", "png", "webp"],
+            ));
+        match pick_save_path(dialog).await {
+            Ok(Some(dest)) => match std::fs::write(&dest, &bytes) {
+                Ok(()) => notices().notify_ok(if is_zh {
+                    format!("已保存到 {}", dest.display())
+                } else {
+                    format!("Saved to {}", dest.display())
+                }),
+                Err(e) => notices().notify_bad(if is_zh {
+                    format!("保存失败：{e}")
+                } else {
+                    format!("Save failed: {e}")
+                }),
+            },
+            Ok(None) => {}
+            Err(e) => notices().notify_bad(if is_zh {
+                format!("无法打开保存对话框：{e}")
+            } else {
+                format!("Save dialog failed: {e}")
+            }),
+        }
+    });
 }
 
 pub fn open_novel_reader(series_path: String, chapter_path: String) {

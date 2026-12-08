@@ -53,6 +53,9 @@ pub fn reader_screen(win: WindowRef) -> impl IntoElement {
         set_quick_settings_open: Rc::new(store::set_reader_quick_settings_open),
         close_popovers: Rc::new(store::close_reader_popovers),
         go_back: Rc::new(store::go_back_from_reader),
+        show_status_bar: Rc::new(store::reader_show_status_bar),
+        set_show_status_bar: Rc::new(store::set_reader_show_status_bar),
+        save_image: Some(Rc::new(store::save_reader_page_image)),
     };
     mochi::manga_reader_screen(win, host)
 }

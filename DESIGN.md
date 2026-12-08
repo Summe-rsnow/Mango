@@ -2,7 +2,7 @@
 
 ## 1. Product Purpose & Targets
 
-**Mango** (`nsh-app-mango`) is a lightweight, high-performance native desktop local manga & novel reader built on **Native Shell (NSH 0.8.0)** and **`Bento` (`v1.6.0`)**.
+**Mango** (`nsh-app-mango`) is a lightweight, high-performance native desktop local manga & novel reader built on **Native Shell (NSH 0.8.0)**, **`Bento` (`v1.8.0`)**, and **`Mochi` (`v1.1.0`)**.
 
 - **Primary target**: Windows desktop (`minSize: 900x600`, hidden `48px` native title bar, pointer + keyboard-first workflow, bilingual `zh-CN` / `en-US`).
 - **Secondary compatibility**: macOS and Linux desktop targets compile cleanly with cross-platform directory pickers and file-manager integration (`bento::shell::open_directory`).
@@ -113,6 +113,8 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
    - Always renders with the dark palette (`reader_dark(...)` locking `theme()` tokens and `reader-*` tokens to their `.dark` values) regardless of whether the outer application theme is `System`, `Light`, or `Dark` — including canvas, HUD bars, window controls, tooltips, segmented controls, switches, Chapter Picker, Quick Settings, and Page Jump popover.
    - Uses `reader-canvas` background; supports **Scroll** (vertical virtualized strip of pages) and **PageFlip** (Single or Double spread, respecting `RTL` reading direction).
    - Fit modes: `Width`, `Height`, `Best`, `Actual`. Zoom `0.25..=5.0` with pan offsets (`pan_x`, `pan_y`) and reset (`0` key or toolbar reset button).
+   - Supports `Mochi v1.1.0` reader bottom status bar (clock, battery, chapter/page progress; toggleable in Settings and Reader Quick Settings), single-page image export (`save_image` via `SaveDialog` supporting both folder files and `.cbz`/`.zip` archive entries), and novel vertical padding / paragraph spacing controls.
+   - Settings → Appearance supports dynamic theme accent switching (`bento::theme_accent` curated presets + custom `#RRGGBB` hex input, preserving Mango's default blue palette as `"default"`).
    - Clicking/double-clicking canvas toggles HUD (`hud_visible`); `styled_popover` hosts Chapter Picker (when >1 chapter), Quick Settings (Mode, Layout, Fit Mode, RTL, Zoom Reset), and **Page Jump** (clicking the center `current / total` pill opens a compact dark numeric input popover anchored above the pill, auto-focused with current page placeholder; Enter or confirm button jumps to `1..=total` clamped cleanly in both Scroll and PageFlip modes, aligning to spread start in Double mode; Escape or clicking outside cancels without exiting Reader or breaking reader shortcuts).
    - Preloads current page + next 4 pages asynchronously via `image_loader` and saves reading progress with 500ms debounce (plus immediate flush on chapter switch or exit).
 6. **Modals & Overlays**
@@ -140,6 +142,7 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
 | **Global Controls (`bento::ui`)** | Icon-only button & reader HUD button press | Native `.hover()` wash (`instant`) + `.active(\|s\| s.scale(0.95))` (`fast`) | Instant tint change, no scale | [ ] |
 | **Global Controls (`bento::ui`)** | Keyboard focus ring | Native `.focus_visible(bento::ui::focus_ring)` (`theme().ring`) outside border | Always visible | [ ] |
 | **Title Bar (`shell.rs`)** | Theme mode (`System`/`Light`/`Dark`) & Locale switch | `bento::shell::theme_mode_segmented` / `segmented_text_item` (`base`, ease-in-out) | Instant swap | [ ] |
+| **Settings (`settings.rs`)** | Dynamic accent color chip press & live token swap | `accent_chip` hover wash (`instant`) + `.active(\|s\| s.scale(0.97))` (`fast`) + `bento::theme_accent::apply_accent_theme` | Instant swap, no scale | [x] |
 | **Sidebar (`shell.rs`)** | Active route change (`Library` / `Favorites` / `Settings`) | `bento::ui::sidebar_nav_item_reactive` selected fill & accent foreground transition (`base`) | Instant swap | [ ] |
 | **Library / Favorites Grid** | SeriesCard hover, select-checkbox toggle & favorite star change | Card border/wash transition (`instant`); star color/glyph swap (`fast`); zero card scale/lift on virtualized rows | Instant swap | [ ] |
 | **Library / Favorites Grid** | Virtual list row recycling, search & filter updates | Intentionally **no row enter animation** on search/scroll/recycle to keep 1,000+ series scrolling 0-jank | N/A (always instant) | [ ] |

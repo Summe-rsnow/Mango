@@ -16,6 +16,7 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const MANGO_THEME_JSON: &str = include_str!("../theme.json");
 
 pub const APP_META: AppMeta = AppMeta {
     name: "Mango",
@@ -42,7 +43,9 @@ pub fn App() -> impl IntoElement {
             .flex_1()
             .bg(move || {
                 match store::route() {
-                    store::Route::Reader { .. } => bento::ui::color("reader-canvas"),
+                    store::Route::Reader { .. } => {
+                        AdaptiveColor::from(bento::ui::color("reader-canvas").dark)
+                    }
                     store::Route::NovelReader { .. } => {
                         let preset = store::settings().novel_theme;
                         bento::ui::color(preset.bg_token())

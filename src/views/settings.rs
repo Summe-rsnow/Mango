@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use nsh_base::theme;
+use nsh_base::{button as base_button, theme};
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 
@@ -10,9 +10,9 @@ use crate::db::models::{FitMode, PageLayout, ReadingMode, ThemeMode};
 use crate::i18n::Locale;
 use crate::store;
 use crate::ui::{
-    action_busy, action_with_icon, card, divider, icon_action_with_tip, icons, radius,
-    section_header, segmented_text_group, segmented_text_item, t, toggle_switch_reactive,
-    ButtonKind, IconKind,
+    action_busy, action_sm, action_with_icon, card, divider, focus_ring, icon_action_with_tip,
+    icons, radius, section_header, segmented_text_group, segmented_text_item, t, text_field,
+    toggle_switch_reactive, ButtonKind, IconKind, MOTION_FAST_MS,
 };
 
 /// Settings screen.
@@ -155,9 +155,95 @@ fn reading_defaults_card() -> impl IntoElement {
                 store::set_auto_read_single,
             ),
         ))
+        .child(divider())
+        .child(setting_row(
+            move || SharedString::from(t("ReaderStatusBarSetting")),
+            move || SharedString::from(t("ReaderStatusBarSettingDesc")),
+            toggle_switch_reactive(
+                store::reader_show_status_bar,
+                move || SharedString::from(t("ReaderStatusBarSetting")),
+                store::set_reader_show_status_bar,
+            ),
+        ))
+}
+
+fn accent_chip(
+    active: impl Fn() -> bool + Copy + 'static,
+    dot_color: impl IntoReactive<AdaptiveColor>,
+    label: impl IntoReactive<SharedString>,
+    on_press: impl Fn() + 'static,
+) -> impl IntoElement {
+    let label = label.into_reactive();
+    let a11y_label = label.clone().map(Some);
+    let reduced = reduce_motion();
+    base_button()
+        .on_press(on_press)
+        .selected(active)
+        .accessibility_label(a11y_label)
+        .h(px(30.0))
+        .px_2p5()
+        .flex_row()
+        .items_center()
+        .gap_1p5()
+        .rounded_full()
+        .border_1()
+        .border_color(move || {
+            if active() {
+                theme().primary
+            } else {
+                theme().border
+            }
+        })
+        .bg(move || {
+            if active() {
+                theme().accent
+            } else {
+                theme().muted
+            }
+        })
+        .hover(move |s| {
+            s.bg(move || {
+                if active() {
+                    theme().accent
+                } else {
+                    theme().secondary
+                }
+            })
+        })
+        .when(!reduced, |b| b.active(|s| s.scale(0.97)))
+        .transition_transform()
+        .duration(MOTION_FAST_MS)
+        .focus_visible(focus_ring)
+        .child(view().w(px(12.0)).h(px(12.0)).rounded_full().bg(dot_color))
+        .child(
+            text(label)
+                .text_xs()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if active() {
+                        theme().accent_foreground
+                    } else {
+                        theme().foreground
+                    }
+                }),
+        )
 }
 
 fn appearance_language_card() -> impl IntoElement {
+    let initial_custom = untracked(|| {
+        let cur = store::accent_color();
+        if cur.starts_with('#') {
+            cur
+        } else {
+            String::new()
+        }
+    });
+    let custom_hex = signal(initial_custom);
+    let default_primary = nsh_base::tokens_of(Some(crate::MANGO_THEME_JSON))
+        .ok()
+        .and_then(|tok| tok.color("primary"))
+        .unwrap_or_else(|| theme().primary);
+
     card()
         .p_4()
         .gap_3()
@@ -198,6 +284,88 @@ fn appearance_language_card() -> impl IntoElement {
                     || store::set_theme_mode(ThemeMode::Dark),
                 )),
         ))
+        .child(divider())
+        .child(
+            view()
+                .py_1()
+                .gap_2p5()
+                .child(
+                    view()
+                        .gap_0p5()
+                        .child(
+                            text(move || t("SettingsAccentColor"))
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(move || theme().foreground),
+                        )
+                        .child(
+                            text(move || t("SettingsAccentColorDesc"))
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground),
+                        ),
+                )
+                .child({
+                    let mut row = view().flex_row().flex_wrap().items_center().gap_1p5();
+                    row = row.child(accent_chip(
+                        || {
+                            let cur = store::accent_color();
+                            cur.is_empty() || cur.eq_ignore_ascii_case("default")
+                        },
+                        default_primary,
+                        move || SharedString::from(t("SettingsAccentDefault")),
+                        move || {
+                            custom_hex.set(String::new());
+                            store::set_accent_color("default".to_owned());
+                        },
+                    ));
+                    for preset in bento::theme_accent::ACCENT_PRESETS {
+                        let pid = preset.id;
+                        let dot_color = AdaptiveColor::from(
+                            nsh_core::color::Hsla::parse_hex(preset.hex).unwrap_or_default(),
+                        );
+                        row = row.child(accent_chip(
+                            move || store::accent_color().eq_ignore_ascii_case(pid),
+                            dot_color,
+                            move || {
+                                SharedString::from(if store::locale() == Locale::ZhCn {
+                                    preset.name_zh
+                                } else {
+                                    preset.name_en
+                                })
+                            },
+                            move || {
+                                custom_hex.set(String::new());
+                                store::set_accent_color(pid.to_owned());
+                            },
+                        ));
+                    }
+                    row
+                })
+                .child(
+                    view()
+                        .flex_row()
+                        .items_center()
+                        .gap_2()
+                        .child(view().flex_1().min_w(px(0.0)).child(text_field(
+                            move || custom_hex.get(),
+                            move || t("SettingsAccentCustomHint").to_owned(),
+                            move |v: &str| custom_hex.set(v.to_owned()),
+                        )))
+                        .child(action_sm(
+                            ButtonKind::Primary,
+                            move || SharedString::from(t("SettingsAccentApply")),
+                            move || {
+                                let raw = custom_hex.get_untracked();
+                                if let Some(norm) = bento::theme_accent::normalize_hex(&raw) {
+                                    custom_hex.set(norm.clone());
+                                    store::set_accent_color(norm);
+                                } else {
+                                    store::notices().notify_bad(t("SettingsAccentInvalid"));
+                                }
+                            },
+                        )),
+                ),
+        )
 }
 
 fn library_directories_card() -> impl IntoElement {

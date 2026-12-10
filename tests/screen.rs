@@ -909,3 +909,67 @@ fn settings_accent_color_and_reader_status_bar_persist() -> Result<(), String> {
 
     Ok(())
 }
+
+#[test]
+fn reader_prev_chapter_at_end_and_scroll_gap_persist() -> Result<(), String> {
+    let lib = create_temp_library();
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated(lib.db_path.clone(), Some(root_str))?;
+
+    app.press("id:test-add-root")?;
+    app.wait_for("Beta Archive")?;
+    app.press("label:Beta Archive")?;
+    app.wait_for("Vol 02")?;
+    app.press("label:Vol 02")?;
+    app.wait_for_gone("正在扫描...", Duration::from_secs(3))?;
+    app.wait_for("1 / 2")?;
+
+    // Open Quick Settings, toggle Page Gap (scroll_gap), and switch to PageFlip
+    app.press("label:阅读器设置")?;
+    app.wait_for("图片间隔")?;
+    app.press("label:图片间隔")?;
+    app.press("翻页")?;
+    app.press_key("escape")?;
+    app.wait_for_gone("图片间隔", Duration::from_secs(2))?;
+
+    // Turning backward from page 1 of Vol 02 lands at the last page (4 / 4) of Vol 01
+    app.press_key("left")?;
+    app.wait_for("4 / 4")?;
+    assert!(app.screen().shows("Vol 01"));
+
+    drop(app);
+    let db = nsh_app_mango::db::open_at(&lib.db_path)?;
+    let saved = nsh_app_mango::db::operations::get_settings(&db)?;
+    assert!(!saved.manga_scroll_gap);
+
+    Ok(())
+}
+
+#[test]
+fn novel_reader_prev_chapter_at_end_loads_previous_chapter() -> Result<(), String> {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let db_path = dir.path().join("mango.redb");
+    let root_dir = dir.path().join("novels");
+    std::fs::create_dir_all(&root_dir).expect("create novels root");
+
+    let ch1_body = "第一段正文内容用于测试上一章末尾跳转。\n".repeat(40);
+    let sample_txt = format!("序章 起始\n{ch1_body}第一章 启程\n第二章开始的正文内容。");
+    std::fs::write(root_dir.join("测试小说.txt"), sample_txt).unwrap();
+
+    let root_str = root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated(db_path, Some(root_str))?;
+
+    app.press("id:test-add-root")?;
+    app.wait_for("测试小说")?;
+    app.press("label:测试小说")?;
+    app.wait_for("第一章 启程")?;
+    app.press("label:第一章 启程")?;
+    app.wait_for("第二章开始的正文内容。")?;
+
+    // Turning backward from page 1 of chapter 2 opens chapter 1 at its last page
+    app.press_key("left")?;
+    app.wait_for("序章 起始")?;
+    app.wait_for("第一段正文内容用于测试上一章末尾跳转。")?;
+
+    Ok(())
+}

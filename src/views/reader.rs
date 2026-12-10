@@ -43,6 +43,7 @@ pub fn reader_screen(win: WindowRef) -> impl IntoElement {
         has_prev_chapter: Rc::new(store::reader_has_prev_chapter),
         has_next_chapter: Rc::new(store::reader_has_next_chapter),
         prev_chapter: Rc::new(store::reader_prev_chapter),
+        prev_chapter_at_end: Some(Rc::new(store::reader_prev_chapter_at_end)),
         next_chapter: Rc::new(store::reader_next_chapter),
         go_to_chapter: Rc::new(store::reader_go_to_chapter),
         hud_visible: Rc::new(store::reader_hud_visible),
@@ -55,6 +56,8 @@ pub fn reader_screen(win: WindowRef) -> impl IntoElement {
         go_back: Rc::new(store::go_back_from_reader),
         show_status_bar: Rc::new(store::reader_show_status_bar),
         set_show_status_bar: Rc::new(store::set_reader_show_status_bar),
+        scroll_gap: Rc::new(store::manga_scroll_gap),
+        set_scroll_gap: Rc::new(store::set_manga_scroll_gap),
         save_image: Some(Rc::new(store::save_reader_page_image)),
     };
     mochi::manga_reader_screen(win, host)

@@ -1,0 +1,188 @@
+//! App settings, locale, theme, accent color, root directories, and update checks.
+
+use std::collections::HashSet;
+
+use bento::shell::ThemeMode;
+use bento::updater::UpdateStatus;
+use bento::{set_bento_locale, AppMeta, BentoLocale};
+use nsh_core::prelude::*;
+
+use crate::db::models::{AppSettings, CloseBehavior, FitMode, PageLayout, ReadingMode};
+use crate::db::operations;
+use crate::i18n::{self, Locale};
+
+use super::library::scan_library;
+use super::state::*;
+use super::{navigate, notices};
+
+pub fn settings() -> AppSettings {
+    settings_sig().get().0
+}
+
+pub fn locale() -> Locale {
+    locale_sig().get().0
+}
+
+pub fn set_locale(next: Locale) {
+    locale_sig().set(LocaleState(next));
+    set_bento_locale(BentoLocale::from_code(next.as_code()));
+    update_settings_and_persist(|s| s.language = next.as_code().to_owned());
+}
+
+pub fn toggle_locale() {
+    let next = i18n::toggle_locale(locale_sig().get_untracked().0);
+    set_locale(next);
+}
+
+pub fn theme_mode() -> ThemeMode {
+    settings_sig().get().0.theme
+}
+
+pub fn set_theme_mode(mode: ThemeMode) {
+    mode.apply();
+    update_settings_and_persist(|s| s.theme = mode);
+}
+
+pub fn accent_color() -> String {
+    settings_sig().get().0.accent_color
+}
+
+pub fn set_accent_color(accent: String) {
+    let trimmed = accent.trim().to_owned();
+    if trimmed.is_empty() {
+        return;
+    }
+    let resolved = if trimmed.eq_ignore_ascii_case("default") {
+        "default".to_owned()
+    } else if bento::theme_accent::resolve_accent_hex(&trimmed).is_some() {
+        trimmed
+    } else {
+        return;
+    };
+    update_settings_and_persist(|s| s.accent_color = resolved.clone());
+    let _ = bento::theme_accent::apply_accent_theme(crate::MANGO_THEME_JSON, &resolved);
+}
+
+pub fn reader_show_status_bar() -> bool {
+    settings_sig().get().0.reader_show_status_bar
+}
+
+pub fn set_reader_show_status_bar(visible: bool) {
+    update_settings_and_persist(|s| s.reader_show_status_bar = visible);
+}
+
+pub fn manga_scroll_gap() -> bool {
+    settings_sig().get().0.manga_scroll_gap
+}
+
+pub fn set_manga_scroll_gap(enabled: bool) {
+    update_settings_and_persist(|s| s.manga_scroll_gap = enabled);
+}
+
+pub fn close_behavior() -> CloseBehavior {
+    settings_sig().get().0.close_behavior
+}
+
+pub fn close_behavior_untracked() -> CloseBehavior {
+    settings_sig().get_untracked().0.close_behavior
+}
+
+pub fn set_close_behavior(behavior: CloseBehavior) {
+    update_settings_and_persist(|s| s.close_behavior = behavior);
+}
+
+pub fn set_reading_mode(mode: ReadingMode) {
+    update_settings_and_persist(|s| s.reading_mode = mode);
+}
+
+pub fn set_page_layout(layout: PageLayout) {
+    update_settings_and_persist(|s| s.layout = layout);
+}
+
+pub fn set_fit_mode(fit_mode: FitMode) {
+    update_settings_and_persist(|s| s.fit_mode = fit_mode);
+}
+
+pub fn set_rtl(rtl: bool) {
+    update_settings_and_persist(|s| s.rtl = rtl);
+}
+
+pub fn set_auto_read_single(enabled: bool) {
+    update_settings_and_persist(|s| s.auto_read_single = enabled);
+}
+
+pub fn add_root_dir(dir: String) {
+    let trimmed = dir.trim().to_owned();
+    if trimmed.is_empty() {
+        return;
+    }
+    let mut added = false;
+    update_settings_and_persist(|s| {
+        if !s.comic_root_dirs.contains(&trimmed) {
+            s.comic_root_dirs.push(trimmed);
+            added = true;
+        }
+    });
+    if added {
+        let loc = locale_sig().get_untracked().0;
+        notices().notify_ok(i18n::t(loc, "NoticeDirAdded"));
+        scan_library();
+    }
+}
+
+pub fn remove_root_dir(dir: &str) {
+    let mut removed = false;
+    let mut remaining_dirs: Vec<String> = Vec::new();
+    update_settings_and_persist(|s| {
+        let before = s.comic_root_dirs.len();
+        s.comic_root_dirs.retain(|d| d != dir);
+        removed = s.comic_root_dirs.len() != before;
+        remaining_dirs = s.comic_root_dirs.clone();
+    });
+    if removed {
+        if let Some(db_arc) = current_db() {
+            let db_guard = db_arc.lock();
+            let _ = operations::prune_series_outside_roots(&db_guard, &remaining_dirs);
+            reload_from_db_handle(&db_guard);
+        }
+        let valid_paths: HashSet<String> = all_series_sig()
+            .with_untracked(|list| list.0.iter().map(|s| s.path.clone()).collect());
+        selected_paths_sig().update(|sel| sel.0.retain(|p| valid_paths.contains(p)));
+        let active_series = match route_sig().get_untracked().0 {
+            Route::Detail(p) => Some(p),
+            Route::Reader { series_path, .. } | Route::NovelReader { series_path, .. } => {
+                Some(series_path)
+            }
+            _ => None,
+        };
+        if let Some(p) = active_series
+            && !valid_paths.contains(&p)
+        {
+            batch(|| {
+                detail_sig().set(DetailState(None));
+                detail_progress_sig().set(DetailProgressState(None));
+            });
+            navigate(Route::Library);
+        }
+        let loc = locale_sig().get_untracked().0;
+        notices().notify_info(i18n::t(loc, "NoticeDirRemoved"));
+    }
+}
+
+pub fn about_open() -> bool {
+    about_open_sig().get().0
+}
+
+pub fn set_about_open(open: bool) {
+    about_open_sig().set(AboutOpenState(open));
+}
+
+pub fn update_status() -> UpdateStatus {
+    update_status_sig().get()
+}
+
+pub fn check_for_updates(meta: AppMeta) {
+    root_owner().run(|| {
+        bento::updater::trigger_update_check(update_status_sig(), meta, None);
+    });
+}

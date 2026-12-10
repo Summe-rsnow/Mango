@@ -2,7 +2,7 @@
 
 use std::path::Path;
 
-use nsh_base::{button as base_button, theme};
+use nsh_base::theme;
 use nsh_core::file_dialog::OpenDialog;
 use nsh_core::prelude::*;
 
@@ -10,9 +10,9 @@ use crate::db::models::{FitMode, PageLayout, ReadingMode, ThemeMode};
 use crate::i18n::Locale;
 use crate::store;
 use crate::ui::{
-    action_busy, action_sm, action_with_icon, card, divider, focus_ring, icon_action_with_tip,
-    icons, radius, section_header, segmented_text_group, segmented_text_item, t, text_field,
-    toggle_switch_reactive, ButtonKind, IconKind, MOTION_FAST_MS,
+    accent_color_picker, action_busy, action_with_icon, card, divider, icon_action_with_tip,
+    icons, radius, section_title_with_icon, segmented_text_group, segmented_text_item, setting_row,
+    t, toggle_switch_reactive, ButtonKind, IconKind,
 };
 
 /// Settings screen.
@@ -42,42 +42,14 @@ pub fn settings_screen() -> impl IntoElement {
     )
 }
 
-fn setting_row(
-    title: impl IntoReactive<SharedString>,
-    description: impl IntoReactive<SharedString>,
-    control: impl IntoElement,
-) -> impl IntoElement {
-    view()
-        .py_1()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap_4()
-        .child(
-            view()
-                .flex_1()
-                .min_w(px(0.0))
-                .gap_0p5()
-                .child(
-                    text(title)
-                        .text_sm()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || theme().foreground),
-                )
-                .child(
-                    text(description)
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                ),
-        )
-        .child(view().flex_shrink_0().child(control))
-}
-
 fn reading_defaults_card() -> impl IntoElement {
     card()
         .p_4()
         .gap_3()
-        .child(section_header(move || SharedString::from(t("SettingsDisplay"))))
+        .child(section_title_with_icon(
+            icons::SLIDERS,
+            move || SharedString::from(t("SettingsDisplay")),
+        ))
         .child(setting_row(
             move || SharedString::from(t("SettingsReadingMode")),
             move || SharedString::from(t("SettingsReadingModeDesc")),
@@ -167,78 +139,7 @@ fn reading_defaults_card() -> impl IntoElement {
         ))
 }
 
-fn accent_chip(
-    active: impl Fn() -> bool + Copy + 'static,
-    dot_color: impl IntoReactive<AdaptiveColor>,
-    label: impl IntoReactive<SharedString>,
-    on_press: impl Fn() + 'static,
-) -> impl IntoElement {
-    let label = label.into_reactive();
-    let a11y_label = label.clone().map(Some);
-    let reduced = reduce_motion();
-    base_button()
-        .on_press(on_press)
-        .selected(active)
-        .accessibility_label(a11y_label)
-        .h(px(30.0))
-        .px_2p5()
-        .flex_row()
-        .items_center()
-        .gap_1p5()
-        .rounded_full()
-        .border_1()
-        .border_color(move || {
-            if active() {
-                theme().primary
-            } else {
-                theme().border
-            }
-        })
-        .bg(move || {
-            if active() {
-                theme().accent
-            } else {
-                theme().muted
-            }
-        })
-        .hover(move |s| {
-            s.bg(move || {
-                if active() {
-                    theme().accent
-                } else {
-                    theme().secondary
-                }
-            })
-        })
-        .when(!reduced, |b| b.active(|s| s.scale(0.97)))
-        .transition_transform()
-        .duration(MOTION_FAST_MS)
-        .focus_visible(focus_ring)
-        .child(view().w(px(12.0)).h(px(12.0)).rounded_full().bg(dot_color))
-        .child(
-            text(label)
-                .text_xs()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || {
-                    if active() {
-                        theme().accent_foreground
-                    } else {
-                        theme().foreground
-                    }
-                }),
-        )
-}
-
 fn appearance_language_card() -> impl IntoElement {
-    let initial_custom = untracked(|| {
-        let cur = store::accent_color();
-        if cur.starts_with('#') {
-            cur
-        } else {
-            String::new()
-        }
-    });
-    let custom_hex = signal(initial_custom);
     let default_primary = nsh_base::tokens_of(Some(crate::MANGO_THEME_JSON))
         .ok()
         .and_then(|tok| tok.color("primary"))
@@ -247,7 +148,10 @@ fn appearance_language_card() -> impl IntoElement {
     card()
         .p_4()
         .gap_3()
-        .child(section_header(move || SharedString::from(t("SettingsTheme"))))
+        .child(section_title_with_icon(
+            icons::SUN,
+            move || SharedString::from(t("SettingsTheme")),
+        ))
         .child(setting_row(
             move || SharedString::from(t("SettingsLang")),
             move || SharedString::from(t("SettingsLangDesc")),
@@ -304,67 +208,11 @@ fn appearance_language_card() -> impl IntoElement {
                                 .text_color(move || theme().muted_foreground),
                         ),
                 )
-                .child({
-                    let mut row = view().flex_row().flex_wrap().items_center().gap_1p5();
-                    row = row.child(accent_chip(
-                        || {
-                            let cur = store::accent_color();
-                            cur.is_empty() || cur.eq_ignore_ascii_case("default")
-                        },
-                        default_primary,
-                        move || SharedString::from(t("SettingsAccentDefault")),
-                        move || {
-                            custom_hex.set(String::new());
-                            store::set_accent_color("default".to_owned());
-                        },
-                    ));
-                    for preset in bento::theme_accent::ACCENT_PRESETS {
-                        let pid = preset.id;
-                        let dot_color = AdaptiveColor::from(
-                            nsh_core::color::Hsla::parse_hex(preset.hex).unwrap_or_default(),
-                        );
-                        row = row.child(accent_chip(
-                            move || store::accent_color().eq_ignore_ascii_case(pid),
-                            dot_color,
-                            move || {
-                                SharedString::from(if store::locale() == Locale::ZhCn {
-                                    preset.name_zh
-                                } else {
-                                    preset.name_en
-                                })
-                            },
-                            move || {
-                                custom_hex.set(String::new());
-                                store::set_accent_color(pid.to_owned());
-                            },
-                        ));
-                    }
-                    row
-                })
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(view().flex_1().min_w(px(0.0)).child(text_field(
-                            move || custom_hex.get(),
-                            move || t("SettingsAccentCustomHint").to_owned(),
-                            move |v: &str| custom_hex.set(v.to_owned()),
-                        )))
-                        .child(action_sm(
-                            ButtonKind::Primary,
-                            move || SharedString::from(t("SettingsAccentApply")),
-                            move || {
-                                let raw = custom_hex.get_untracked();
-                                if let Some(norm) = bento::theme_accent::normalize_hex(&raw) {
-                                    custom_hex.set(norm.clone());
-                                    store::set_accent_color(norm);
-                                } else {
-                                    store::notices().notify_bad(t("SettingsAccentInvalid"));
-                                }
-                            },
-                        )),
-                ),
+                .child(accent_color_picker(
+                    store::accent_color,
+                    Some(default_primary),
+                    store::set_accent_color,
+                )),
         )
 }
 
@@ -383,7 +231,10 @@ fn library_directories_card() -> impl IntoElement {
                         .flex_1()
                         .min_w(px(0.0))
                         .gap_0p5()
-                        .child(section_header(move || SharedString::from(t("SettingsDirs"))))
+                        .child(section_title_with_icon(
+                            icons::FOLDER,
+                            move || SharedString::from(t("SettingsDirs")),
+                        ))
                         .child(
                             text(move || t("SettingsDirsDesc"))
                                 .text_xs()
@@ -522,7 +373,10 @@ fn formats_about_card() -> impl IntoElement {
     card()
         .p_4()
         .gap_3()
-        .child(section_header(move || SharedString::from(t("SettingsFormats"))))
+        .child(section_title_with_icon(
+            icons::INFO,
+            move || SharedString::from(t("SettingsFormats")),
+        ))
         .child(
             text(move || t("SettingsFormatsDesc"))
                 .text_xs()

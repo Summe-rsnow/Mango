@@ -4,6 +4,7 @@
 //! - Direct-exit close handler (`CloseBehavior::Exit`), window placement persistence,
 //!   global non-reader shortcuts, floating notices, and modal overlays
 
+use bento::hotkey::toggle_window_visibility;
 use bento::shell::{
     about_icon_button, autostart_tray_item, bind_close_handler, close_behavior_submenu,
     confirm_close_dialog, remember_window_placement, restore_and_focus_window,
@@ -11,14 +12,12 @@ use bento::shell::{
 };
 use bento::updater::UpdateStatus;
 use nsh_base::{button as base_button, theme};
-use nsh_core::desktop::{
-    TitleBarOptions, TitleBarStyle, WindowAttributes, WindowFrame, WindowFrameStyle, WindowMode,
-};
-use nsh_core::element::desktop::{current_window, quit, set_tray, tray, MenuItem, WindowRef};
+use nsh_core::element::desktop::{quit, set_tray, tray, MenuItem};
 use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use crate::dialogs;
+use crate::i18n;
 use crate::store::{self, Route};
 use crate::ui::{
     color, focus_ring, icon_action_spinning_with_tip, icons, radius, sidebar_nav_item_reactive,
@@ -26,19 +25,9 @@ use crate::ui::{
 };
 use crate::views;
 
-fn toggle_window_visibility(win: &WindowRef) {
-    let visible_unminimized =
-        untracked(|| win.state()).is_some_and(|st| st.visible && !st.minimized);
-    if visible_unminimized {
-        win.hide();
-    } else {
-        restore_and_focus_window(win);
-    }
-}
-
 /// Root desktop screen of Mango.
 pub fn screen() -> impl IntoElement {
-    let win = current_window();
+    let win = nsh_core::element::desktop::current_window();
     remember_window_placement(win.clone(), 900.0, 600.0);
     store::notices().install_auto_dismiss();
     let close_confirm_open = signal(false);
@@ -54,7 +43,6 @@ pub fn screen() -> impl IntoElement {
         effect(move || {
             let behavior = store::close_behavior();
             let loc = store::locale();
-            let is_zh = loc == crate::i18n::Locale::ZhCn;
 
             let win_click = win_tray.clone();
             let win_toggle = win_tray.clone();
@@ -62,11 +50,7 @@ pub fn screen() -> impl IntoElement {
             let win_fav = win_tray.clone();
             let win_about = win_tray.clone();
 
-            let tooltip = if is_zh {
-                format!("Mango v{} — 本地漫画与小说阅读器", crate::APP_VERSION)
-            } else {
-                format!("Mango v{} — Local Manga & Novel Reader", crate::APP_VERSION)
-            };
+            let tooltip = i18n::tf(loc, "TrayTooltip", &[("version", crate::APP_VERSION)]);
 
             set_tray(
                 tray()
@@ -74,34 +58,26 @@ pub fn screen() -> impl IntoElement {
                     .tooltip(tooltip)
                     .on_click(move |_| toggle_window_visibility(&win_click))
                     .menu([
-                        MenuItem::new(if is_zh { "显示/隐藏窗口" } else { "Show / Hide Window" })
+                        MenuItem::new(i18n::t(loc, "TrayShowHide"))
                             .on_select(move || toggle_window_visibility(&win_toggle)),
-                        MenuItem::new(if is_zh { "漫画书库" } else { "Library" }).on_select(
-                            move || {
-                                restore_and_focus_window(&win_lib);
-                                store::navigate(Route::Library);
-                            },
-                        ),
-                        MenuItem::new(if is_zh { "我的收藏" } else { "Favorites" }).on_select(
-                            move || {
-                                restore_and_focus_window(&win_fav);
-                                store::navigate(Route::Favorites);
-                            },
-                        ),
-                        MenuItem::new(if is_zh { "重新扫描书库" } else { "Rescan Library" })
-                            .on_select(store::scan_library),
+                        MenuItem::new(i18n::t(loc, "TrayLibrary")).on_select(move || {
+                            restore_and_focus_window(&win_lib);
+                            store::navigate(Route::Library);
+                        }),
+                        MenuItem::new(i18n::t(loc, "TrayFavorites")).on_select(move || {
+                            restore_and_focus_window(&win_fav);
+                            store::navigate(Route::Favorites);
+                        }),
+                        MenuItem::new(i18n::t(loc, "TrayRescan")).on_select(store::scan_library),
                         MenuItem::separator(),
                         autostart_tray_item(),
                         close_behavior_submenu(behavior, store::set_close_behavior),
                         MenuItem::separator(),
-                        MenuItem::new(if is_zh { "关于 Mango" } else { "About Mango" }).on_select(
-                            move || {
-                                restore_and_focus_window(&win_about);
-                                store::set_about_open(true);
-                            },
-                        ),
-                        MenuItem::new(if is_zh { "退出 Mango" } else { "Quit Mango" })
-                            .on_select(quit),
+                        MenuItem::new(i18n::t(loc, "TrayAbout")).on_select(move || {
+                            restore_and_focus_window(&win_about);
+                            store::set_about_open(true);
+                        }),
+                        MenuItem::new(i18n::t(loc, "TrayQuit")).on_select(quit),
                     ]),
             );
         });
@@ -110,48 +86,12 @@ pub fn screen() -> impl IntoElement {
 
     // Switch to frameless window chrome while in Reader so OS caption buttons
     // do not remain visible over the comic page when the reader HUD is hidden.
-    {
-        let win_chrome = win.clone();
-        let reader_chrome_active = stored(false);
-        effect(move || {
-            let in_reader = matches!(
-                store::route(),
-                Route::Reader { .. } | Route::NovelReader { .. }
-            );
-            if in_reader == reader_chrome_active.get() {
-                return;
-            }
-            reader_chrome_active.replace(in_reader);
-
-            let prev_bounds = untracked(|| win_chrome.state())
-                .filter(|st| st.mode == WindowMode::Normal && !st.minimized)
-                .map(|st| st.bounds);
-
-            let mut tb = TitleBarOptions::default();
-            let mut attrs = WindowAttributes::default();
-            if in_reader {
-                tb.style = TitleBarStyle::Default;
-                tb.height = None;
-                attrs.frame = Some(WindowFrameStyle::None);
-            } else {
-                tb.style = TitleBarStyle::Hidden;
-                tb.height = Some(px(48.0));
-                attrs.frame = Some(WindowFrameStyle::Default);
-            }
-            attrs.title_bar = Some(tb);
-            win_chrome.set(attrs);
-
-            if let Some(b) = prev_bounds {
-                win_chrome.set_bounds(WindowFrame {
-                    x: Some(b.origin.x),
-                    y: Some(b.origin.y),
-                    width: Some(b.size.width),
-                    height: Some(b.size.height),
-                    animated: None,
-                });
-            }
-        });
-    }
+    mochi::hud::bind_frameless_reader_chrome(win.clone(), || {
+        matches!(
+            store::route(),
+            Route::Reader { .. } | Route::NovelReader { .. }
+        )
+    });
 
     // Non-reader global shortcuts (auto-cleaned when entering Reader).
     effect(move || {
@@ -407,7 +347,7 @@ fn sidebar() -> impl IntoElement {
                         ),
                 )
                 .child(
-                    text(move || store::locale().label())
+                    text(move || i18n::locale_label(store::locale()))
                         .text_xs()
                         .text_color(move || theme().muted_foreground),
                 ),

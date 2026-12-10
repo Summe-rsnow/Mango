@@ -6,9 +6,8 @@ use redb::{Database, ReadableDatabase, ReadableTable, ReadableTableMetadata};
 
 use crate::db::models::*;
 
-fn to_bytes<T: serde::Serialize>(v: &T) -> Vec<u8> {
-    bincode::serde::encode_to_vec(v, bincode::config::standard())
-        .expect("bincode serialization failed")
+fn to_bytes<T: serde::Serialize>(v: &T) -> Result<Vec<u8>, String> {
+    bincode::serde::encode_to_vec(v, bincode::config::standard()).map_err(map_err)
 }
 
 fn from_series_bytes(bytes: &[u8]) -> SeriesRecord {
@@ -76,8 +75,9 @@ pub fn update_series<F: FnMut(&mut SeriesRecord)>(
         if let Some(data) = bytes {
             let mut record: SeriesRecord = from_series_bytes(&data);
             updater(&mut record);
+            let encoded = to_bytes(&record)?;
             table
-                .insert(record.path.as_str(), to_bytes(&record).as_slice())
+                .insert(record.path.as_str(), encoded.as_slice())
                 .map_err(map_err)?;
             updated = true;
         }
@@ -219,8 +219,9 @@ pub fn batch_update<F: FnMut(&mut SeriesRecord)>(
             if let Some(data) = bytes {
                 let mut record: SeriesRecord = from_series_bytes(&data);
                 updater(&mut record);
+                let encoded = to_bytes(&record)?;
                 table
-                    .insert(record.path.as_str(), to_bytes(&record).as_slice())
+                    .insert(record.path.as_str(), encoded.as_slice())
                     .map_err(map_err)?;
                 count += 1;
             }
@@ -243,8 +244,9 @@ pub fn replace_all_series(db: &Database, records: &[SeriesRecord]) -> Result<(),
             table.remove(k.as_str()).map_err(map_err)?;
         }
         for r in records {
+            let encoded = to_bytes(r)?;
             table
-                .insert(r.path.as_str(), to_bytes(r).as_slice())
+                .insert(r.path.as_str(), encoded.as_slice())
                 .map_err(map_err)?;
         }
     }
@@ -600,8 +602,21 @@ mod tests {
             ..Default::default()
         };
         replace_all_series(&db, &[rec]).unwrap();
+        // Removing all roots? Actually prune_missing removes nonexistent series:
         let removed = prune_missing(&db).unwrap();
         assert_eq!(removed, 1);
         assert!(get_all_series(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn to_bytes_propagates_serialization_error_without_panicking() {
+        struct FailingSerialize;
+        impl serde::Serialize for FailingSerialize {
+            fn serialize<S: serde::Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
+                Err(serde::ser::Error::custom("intentional test serialization error"))
+            }
+        }
+        let err = to_bytes(&FailingSerialize).unwrap_err();
+        assert!(err.contains("intentional test serialization error"));
     }
 }

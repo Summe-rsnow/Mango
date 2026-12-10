@@ -1,5 +1,7 @@
 //! Library scanning, filtering, sorting, and batch selection commands.
 
+use std::path::{Path, PathBuf};
+
 use nsh_core::prelude::*;
 
 use crate::db::models::{MediaKind, ReadingStatus, SeriesSummary, SortKey};
@@ -269,4 +271,119 @@ pub fn last_read_summary(favorites_only: bool) -> Option<ContinueReadingInfo> {
     } else {
         last_read_lib_sig().get().0
     }
+}
+
+pub(crate) fn is_supported_book_extension(path: &Path) -> Option<String> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "cbz" | "zip" | "epub" | "txt" => Some(ext),
+        _ => None,
+    }
+}
+
+pub(crate) fn sanitize_import_filename(src: &Path) -> Option<(String, String)> {
+    let ext = is_supported_book_extension(src)?;
+    let raw_stem = src
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("book");
+    let clean_stem = bento::sanitize_filename_segment(raw_stem);
+    Some((clean_stem, ext))
+}
+
+pub(crate) fn unique_import_dest(target_dir: &Path, stem: &str, ext: &str) -> PathBuf {
+    let primary = target_dir.join(format!("{stem}.{ext}"));
+    if !primary.exists() {
+        return primary;
+    }
+    for n in 1usize..10_000 {
+        let candidate = target_dir.join(format!("{stem} ({n}).{ext}"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    target_dir.join(format!(
+        "{stem}_{}.{}",
+        chrono::Utc::now().timestamp_millis(),
+        ext
+    ))
+}
+
+pub(crate) fn copy_import_files_into(
+    paths: &[PathBuf],
+    target_dir: &Path,
+) -> Result<(usize, usize), String> {
+    std::fs::create_dir_all(target_dir)
+        .map_err(|e| format!("create library directory {}: {e}", target_dir.display()))?;
+    let canonical_target = target_dir.canonicalize().ok();
+
+    let mut imported = 0usize;
+    let mut skipped = 0usize;
+    for src in paths {
+        if !src.is_file() {
+            skipped += 1;
+            continue;
+        }
+        let Some((stem, ext)) = sanitize_import_filename(src) else {
+            skipped += 1;
+            continue;
+        };
+        if let Some(ref ct) = canonical_target
+            && let Ok(cs) = src.canonicalize()
+            && cs.parent() == Some(ct.as_path())
+        {
+            imported += 1;
+            continue;
+        }
+        let dest = unique_import_dest(target_dir, &stem, &ext);
+        std::fs::copy(src, &dest)
+            .map_err(|e| format!("copy {} to {}: {e}", src.display(), dest.display()))?;
+        imported += 1;
+    }
+    Ok((imported, skipped))
+}
+
+/// Imports `.cbz`/`.zip`/`.epub`/`.txt` files into [`crate::paths::default_library_dir`],
+/// ensures the directory is registered in `comic_root_dirs`, and triggers a library scan.
+pub fn import_book_files(paths: Vec<PathBuf>) {
+    import_book_files_to_dir(paths, crate::paths::default_library_dir());
+}
+
+pub(crate) fn import_book_files_to_dir(paths: Vec<PathBuf>, target_dir: PathBuf) {
+    if paths.is_empty() {
+        return;
+    }
+    let loc = locale_sig().get_untracked().0;
+
+    spawn_root(async move {
+        let dir_bg = target_dir.clone();
+        let res = blocking(move || copy_import_files_into(&paths, &dir_bg)).await;
+        match res {
+            Ok(Ok((imported, _skipped))) if imported > 0 => {
+                let dir_str = target_dir.to_string_lossy().into_owned();
+                update_settings_and_persist(|s| {
+                    if !s.comic_root_dirs.contains(&dir_str) {
+                        s.comic_root_dirs.push(dir_str);
+                    }
+                });
+                let count_s = imported.to_string();
+                notices().notify_ok(i18n::tf(
+                    loc,
+                    "NoticeImportedFiles",
+                    &[("count", &count_s)],
+                ));
+                scan_library();
+            }
+            Ok(Ok(_)) => {
+                notices().notify_warn(i18n::t(loc, "NoticeImportNoValidFiles"));
+            }
+            Ok(Err(err)) => {
+                notices().notify_bad(i18n::tf(loc, "NoticeImportFailed", &[("err", &err)]));
+            }
+            Err(err) => {
+                let err_s = err.to_string();
+                notices().notify_bad(i18n::tf(loc, "NoticeImportFailed", &[("err", &err_s)]));
+            }
+        }
+    });
 }

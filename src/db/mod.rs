@@ -9,14 +9,9 @@ use redb::Database;
 
 use self::models::{SERIES_TABLE, SETTINGS_TABLE};
 
-/// Default database path: `%LOCALAPPDATA%\Mango\mango.redb` (with `dirs::data_local_dir()` fallback).
+/// Default database path via [`crate::paths::default_db_path`].
 pub fn default_db_path() -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .or_else(dirs::data_local_dir)
-        .unwrap_or_else(std::env::temp_dir);
-    base.join("Mango").join("mango.redb")
+    crate::paths::default_db_path()
 }
 
 /// Opens the default Mango database at [`default_db_path`].

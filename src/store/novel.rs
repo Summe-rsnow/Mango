@@ -66,6 +66,7 @@ pub fn set_novel_convert_sc(enabled: bool) {
 }
 
 pub fn open_novel_reader(series_path: String, chapter_path: String) {
+    super::mobile::close_action_sheet();
     if matches!(
         route_sig().get_untracked().0,
         Route::Reader { .. } | Route::NovelReader { .. }

@@ -6,6 +6,7 @@
 
 mod detail;
 mod library;
+mod mobile;
 mod novel;
 mod reader;
 mod settings;
@@ -37,11 +38,15 @@ pub use detail::{
 };
 pub use library::{
     all_series, batch_set_status, batch_toggle_favorite, clear_selection, exit_select_mode,
-    filter_and_sort_series, filtered_series, favorites_count, is_scanning, is_selected,
-    last_read_summary, refresh_series, scan_library, search_query, select_mode, selected_count,
-    selected_paths, set_search_query, set_series_status, set_status_filter, sort_asc, sort_key,
-    status_filter, toggle_favorite, toggle_select_mode, toggle_selected, toggle_sort,
-    total_series_count,
+    filter_and_sort_series, filtered_series, favorites_count, import_book_files, is_scanning,
+    is_selected, last_read_summary, refresh_series, scan_library, search_query, select_mode,
+    selected_count, selected_paths, set_search_query, set_series_status, set_status_filter,
+    sort_asc, sort_key, status_filter, toggle_favorite, toggle_select_mode, toggle_selected,
+    toggle_sort, total_series_count,
+};
+pub use mobile::{
+    active_action_sheet, close_action_sheet, handle_mobile_back, mobile_bottom_bar_visible,
+    open_action_sheet, set_mobile_bottom_bar_visible, set_mobile_scroll_offset,
 };
 pub use novel::{
     novel_blocks, novel_char_offset, novel_error, novel_next_chapter, novel_prev_chapter,
@@ -76,7 +81,8 @@ pub use settings::{
     update_status,
 };
 pub use state::{
-    image_src_for, request_image, ContinueReadingInfo, EditDraft, LibraryFilter, Route,
+    image_src_for, request_image, ContinueReadingInfo, EditDraft, LibraryFilter,
+    MobileActionSheetPayload, Route,
 };
 
 /// Initializes the store with a database at `db_path` (or the default `%LOCALAPPDATA%\Mango\mango.redb`).
@@ -136,20 +142,20 @@ pub fn route() -> Route {
 }
 
 pub fn navigate(next: Route) {
+    set_mobile_bottom_bar_visible(true);
+    close_action_sheet();
     if matches!(next, Route::Library | Route::Favorites) {
         last_collection_sig().set(LastCollectionRoute(next.clone()));
     }
-    if matches!(
-        route_sig().get_untracked().0,
-        Route::Reader { .. } | Route::NovelReader { .. }
-    ) && !matches!(next, Route::Reader { .. } | Route::NovelReader { .. })
-    {
+    if route_sig().get_untracked().0.is_reader() && !next.is_reader() {
         reader_flush_progress();
     }
     route_sig().set(ActiveRoute(next));
 }
 
 pub fn open_detail(series_path: String) {
+    set_mobile_bottom_bar_visible(true);
+    close_action_sheet();
     detail_edit_mode_sig().set(DetailEditModeState(false));
     if let Some(db_arc) = current_db() {
         let db_guard = db_arc.lock();
@@ -197,6 +203,8 @@ pub fn active_tab_route() -> Route {
 }
 
 pub fn go_back_from_detail() {
+    set_mobile_bottom_bar_visible(true);
+    close_action_sheet();
     let prev = last_collection_sig().get_untracked().0;
     let target = match prev {
         Route::Favorites => Route::Favorites,
@@ -206,6 +214,8 @@ pub fn go_back_from_detail() {
 }
 
 pub fn go_back_from_reader() {
+    set_mobile_bottom_bar_visible(true);
+    close_action_sheet();
     reader_flush_progress();
     let sr_path = reader_series_sig().get_untracked().0;
     if sr_path.is_empty() {

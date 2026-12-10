@@ -5,6 +5,7 @@ pub mod dialogs;
 pub mod i18n;
 pub mod image_loader;
 pub mod novel;
+pub mod paths;
 pub mod scanner;
 pub mod shell;
 pub mod store;
@@ -38,23 +39,26 @@ fn native(registry: &mut Registry) {
 pub fn App() -> impl IntoElement {
     store::load();
 
-    bento::shell::desktop_window("Mango", 900.0, 600.0, 48.0, || {
+    let root_content = || {
         view()
             .flex_1()
-            .bg(move || {
-                match store::route() {
-                    store::Route::Reader { .. } => {
-                        AdaptiveColor::from(bento::ui::color("reader-canvas").dark)
-                    }
-                    store::Route::NovelReader { .. } => {
-                        let preset = store::settings().novel_theme;
-                        bento::ui::color(preset.bg_token())
-                    }
-                    _ => theme().background,
+            .bg(move || match store::route() {
+                store::Route::Reader { .. } => {
+                    AdaptiveColor::from(bento::ui::color("reader-canvas").dark)
                 }
+                store::Route::NovelReader { .. } => {
+                    let preset = store::settings().novel_theme;
+                    bento::ui::color(preset.bg_token())
+                }
+                _ => theme().background,
             })
             .text_color(move || theme().foreground)
-            .p_safe_area()
             .child(shell::screen())
-    })
+    };
+
+    if bento::shell::is_mobile_platform() {
+        root_content().into_element()
+    } else {
+        bento::shell::desktop_window("Mango", 900.0, 600.0, 48.0, root_content).into_element()
+    }
 }

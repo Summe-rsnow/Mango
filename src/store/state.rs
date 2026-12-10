@@ -1,9 +1,11 @@
 //! Private reactive signals, shared domain types, and internal DB/runtime helpers.
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use bento::ui::ActionSheetItem;
 use bento::updater::UpdateStatus;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
@@ -34,6 +36,13 @@ pub enum Route {
         chapter_path: String,
     },
     Settings,
+}
+
+impl Route {
+    /// Whether this route is a fullscreen immersive reader.
+    pub fn is_reader(&self) -> bool {
+        matches!(self, Self::Reader { .. } | Self::NovelReader { .. })
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -174,6 +183,32 @@ pub(super) struct NovelErrorState(pub(super) Option<String>);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct AboutOpenState(pub(super) bool);
 
+#[derive(Clone, PartialEq)]
+pub(super) struct MobileBottomBarVisibleState(pub(super) bool);
+impl Default for MobileBottomBarVisibleState {
+    fn default() -> Self {
+        Self(true)
+    }
+}
+
+/// Payload rendered by the global mobile bottom action sheet (`bento::ui::action_sheet`).
+#[derive(Clone)]
+pub struct MobileActionSheetPayload {
+    pub id: u64,
+    pub title: SharedString,
+    pub subtitle: Option<SharedString>,
+    pub items: Rc<dyn Fn() -> Vec<ActionSheetItem>>,
+}
+
+impl PartialEq for MobileActionSheetPayload {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct MobileActionSheetState(pub(super) Option<MobileActionSheetPayload>);
+
 pub(super) static IN_FLIGHT_IMAGES: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
 
@@ -307,6 +342,12 @@ pub(super) fn about_open_sig() -> Signal<AboutOpenState> {
 }
 pub(super) fn update_status_sig() -> Signal<UpdateStatus> {
     global::<UpdateStatus>()
+}
+pub(super) fn mobile_bottom_bar_visible_sig() -> Signal<MobileBottomBarVisibleState> {
+    global::<MobileBottomBarVisibleState>()
+}
+pub(super) fn mobile_action_sheet_sig() -> Signal<MobileActionSheetState> {
+    global::<MobileActionSheetState>()
 }
 
 // ── Internal helpers ────────────────────────────────────────────────────────

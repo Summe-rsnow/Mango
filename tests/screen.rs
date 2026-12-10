@@ -11,6 +11,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -30,6 +31,7 @@ struct TestLaunchConfig {
 
 static TEST_INIT_LOCK: Mutex<()> = Mutex::new(());
 static PENDING_LAUNCH: Mutex<Option<TestLaunchConfig>> = Mutex::new(None);
+static LAST_BACK_HANDLED: AtomicBool = AtomicBool::new(false);
 
 #[component]
 fn IsolatedMangoApp() -> impl IntoElement {
@@ -41,7 +43,7 @@ fn IsolatedMangoApp() -> impl IntoElement {
     store::init_with_db_path(Some(cfg.db_path));
 
     let root_dir = cfg.root_dir;
-    bento::shell::desktop_window("Mango", 900.0, 600.0, 48.0, move || {
+    let content = move || {
         let root_for_press = root_dir.clone();
         view()
             .flex_1()
@@ -54,7 +56,6 @@ fn IsolatedMangoApp() -> impl IntoElement {
                 }
             })
             .text_color(move || theme().foreground)
-            .p_safe_area()
             .child(shell::screen())
             .child(
                 view()
@@ -71,21 +72,53 @@ fn IsolatedMangoApp() -> impl IntoElement {
                         }
                     }),
             )
-    })
+            .child(
+                view()
+                    .test_id("test-mobile-back")
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(2.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .opacity(0.0)
+                    .on_press(|| {
+                        let handled = store::handle_mobile_back();
+                        LAST_BACK_HANDLED.store(handled, Ordering::SeqCst);
+                    }),
+            )
+    };
+    if bento::shell::is_mobile_platform() {
+        content().into_element()
+    } else {
+        bento::shell::desktop_window("Mango", 900.0, 600.0, 48.0, content).into_element()
+    }
 }
 
 fn start_isolated(db_path: PathBuf, root_dir: Option<String>) -> Result<Headless, String> {
+    start_isolated_with(Os::Windows, Idiom::Desktop, 1040.0, 680.0, db_path, root_dir, "Mango")
+}
+
+fn start_isolated_with(
+    os: Os,
+    idiom: Idiom,
+    width: f32,
+    height: f32,
+    db_path: PathBuf,
+    root_dir: Option<String>,
+    wait_label: &str,
+) -> Result<Headless, String> {
     let _guard = TEST_INIT_LOCK.lock().map_err(|e| e.to_string())?;
     *PENDING_LAUNCH.lock().map_err(|e| e.to_string())? = Some(TestLaunchConfig { db_path, root_dir });
+    LAST_BACK_HANDLED.store(false, Ordering::SeqCst);
 
     let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json")))
         .map_err(|e| e.to_string())?;
     let mut cfg = EngineConfig::new(Root::of::<IsolatedMangoApp>().tokens(tokens));
-    cfg.viewport = Size::new(Points(1040.0), Points(680.0));
-    cfg.environment.os = Os::Windows;
-    cfg.environment.idiom = Idiom::Desktop;
+    cfg.viewport = Size::new(Points(width), Points(height));
+    cfg.environment.os = os;
+    cfg.environment.idiom = idiom;
     let mut app = Headless::start(cfg).map_err(|e| e.to_string())?;
-    app.wait_for("Mango")?;
+    app.wait_for(wait_label)?;
     Ok(app)
 }
 
@@ -970,6 +1003,125 @@ fn novel_reader_prev_chapter_at_end_loads_previous_chapter() -> Result<(), Strin
     app.press_key("left")?;
     app.wait_for("序章 起始")?;
     app.wait_for("第一段正文内容用于测试上一章末尾跳转。")?;
+
+    Ok(())
+}
+
+#[test]
+fn android_compact_shell_top_bar_dock_settings_and_manual_dir() -> Result<(), String> {
+    let lib = create_temp_library();
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated_with(
+        Os::Android,
+        Idiom::Phone,
+        390.0,
+        844.0,
+        lib.db_path.clone(),
+        None,
+        "书库",
+    )?;
+
+    // Floating 3-tab capsule dock is mounted and desktop title-bar version pill is absent
+    assert!(app.screen().id("mobile-bottom-dock").is_ok());
+    assert!(app.screen().shows("书库"));
+    assert!(app.screen().shows("收藏"));
+    assert!(app.screen().shows("设置"));
+    assert!(!app.screen().shows(concat!("v", env!("CARGO_PKG_VERSION"))));
+
+    // Switch to Settings via floating dock, verify Import Files + Manual Directory Input + hidden open_directory
+    app.press("id:mobile-bottom-dock >> 设置")?;
+    app.wait_for("导入文件...")?;
+    assert!(app.screen().id("settings-manual-dir-input").is_ok());
+    assert!(app.screen().shows("添加路径"));
+    assert!(!app.screen().shows("打开目录"));
+
+    // Add temp library via Manual Directory Input
+    app.type_text("id:settings-manual-dir-input", &root_str)?;
+    app.press("添加路径")?;
+
+    // Switch back to Library and verify scanned series appear
+    app.press("id:mobile-bottom-dock >> 书库")?;
+    app.wait_for("Alpha Manga")?;
+    app.wait_for("Beta Archive")?;
+
+    // Open collapsible mobile top-bar search input and filter cards
+    app.press("label:搜索")?;
+    app.wait_for("label:搜索漫画...")?;
+    app.type_text("label:搜索漫画...", "Beta")?;
+    app.wait_for_gone("Alpha Manga", Duration::from_secs(2))?;
+    assert!(app.screen().shows("Beta Archive"));
+
+    app.press("label:清空搜索")?;
+    app.wait_for("Alpha Manga")?;
+
+    Ok(())
+}
+
+#[test]
+fn android_action_sheet_detail_and_hardware_back_stack() -> Result<(), String> {
+    let lib = create_temp_library();
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated_with(
+        Os::Android,
+        Idiom::Phone,
+        390.0,
+        844.0,
+        lib.db_path.clone(),
+        Some(root_str),
+        "书库",
+    )?;
+
+    app.press("id:test-add-root")?;
+    app.wait_for("Alpha Manga")?;
+    assert!(app.screen().shows("Beta Archive"));
+
+    // Open mobile card Action Sheet via 44pt touch action button
+    app.press("id:library-card-action-btn >> nth=0")?;
+    app.wait_for("查看详情")?;
+    assert!(app.screen().shows("收藏"));
+    assert!(app.screen().shows("编辑信息..."));
+    assert!(app.screen().shows("更换封面"));
+    assert!(app.screen().shows("标记已读"));
+    assert!(!app.screen().shows("打开目录"));
+
+    // Back press dismisses Action Sheet first without leaving Library
+    app.press("id:test-mobile-back")?;
+    assert!(LAST_BACK_HANDLED.load(Ordering::SeqCst));
+    app.wait_for_gone("查看详情", Duration::from_secs(2))?;
+    assert!(app.screen().shows("Alpha Manga"));
+
+    // Re-open Action Sheet and navigate to Series Detail
+    app.press("id:library-card-action-btn >> nth=0")?;
+    app.wait_for("查看详情")?;
+    app.press("查看详情")?;
+    app.wait_for("Ch 01")?;
+    assert!(!app.screen().shows("打开目录"));
+
+    // Back press pops Detail -> Library
+    app.press("id:test-mobile-back")?;
+    assert!(LAST_BACK_HANDLED.load(Ordering::SeqCst));
+    app.wait_for("Beta Archive")?;
+
+    // Enter Select mode, back press exits Select mode -> stays on Library
+    app.press("选择")?;
+    app.wait_for("退出选择")?;
+    app.press("id:test-mobile-back")?;
+    assert!(LAST_BACK_HANDLED.load(Ordering::SeqCst));
+    app.wait_for_gone("退出选择", Duration::from_secs(2))?;
+
+    // Navigate to Favorites via floating dock, back press returns to Library
+    app.press("id:mobile-bottom-dock >> 收藏")?;
+    app.wait_for("暂无收藏漫画")?;
+    app.press("id:test-mobile-back")?;
+    assert!(LAST_BACK_HANDLED.load(Ordering::SeqCst));
+    app.wait_for("Alpha Manga")?;
+
+    // Back press on root Library returns false so Android OS can exit/minimize
+    app.press("id:test-mobile-back")?;
+    assert!(
+        !LAST_BACK_HANDLED.load(Ordering::SeqCst),
+        "Root Library back press must return false to Android OS"
+    );
 
     Ok(())
 }

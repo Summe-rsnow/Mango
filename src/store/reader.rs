@@ -1,8 +1,12 @@
 //! Async image cache, comic reader session state, pagination, progress flush, and page export.
 
+use std::path::PathBuf;
 use std::time::Duration;
 
-use mochi::image_cache::{save_page_bytes_dialog, SavePageError, SavePageOutcome};
+use mochi::image_cache::{
+    save_page_bytes_dialog, save_page_bytes_to_dirs, suggested_page_filename, SavePageError,
+    SavePageOutcome,
+};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
@@ -93,6 +97,7 @@ pub(crate) fn last_page_index(image_count: usize, is_double: bool) -> usize {
 // ── Reader ──────────────────────────────────────────────────────────────────
 
 pub fn open_reader(series_path: String, chapter_path: String) {
+    super::mobile::close_action_sheet();
     let is_novel = current_db()
         .and_then(|db_arc| operations::get_series(&db_arc.lock(), &series_path))
         .is_some_and(|r| r.media_kind == MediaKind::Novel)
@@ -697,17 +702,41 @@ pub fn save_reader_page_image(page_idx: usize) {
             }
         };
 
-        match save_page_bytes_dialog(&series_name, &ch_name, page_idx, &bytes).await {
-            Ok(SavePageOutcome::Saved(dest)) => {
-                let path_s = dest.display().to_string();
-                notices().notify_ok(i18n::tf(loc, "NoticeSavedTo", &[("path", &path_s)]));
+        if bento::shell::is_mobile_platform() {
+            let filename = suggested_page_filename(&series_name, &ch_name, page_idx, &bytes);
+            let mut candidates: Vec<PathBuf> = Vec::new();
+            #[cfg(target_os = "android")]
+            {
+                candidates.push(PathBuf::from("/storage/emulated/0/Pictures/Mango"));
+                candidates.push(PathBuf::from("/sdcard/Pictures/Mango"));
             }
-            Ok(SavePageOutcome::Cancelled) => {}
-            Err(SavePageError::WriteFailed(e)) => {
-                notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &e)]));
+            if let Some(pic) = dirs::picture_dir() {
+                candidates.push(pic.join("Mango"));
             }
-            Err(SavePageError::DialogFailed(e)) => {
-                notices().notify_bad(i18n::tf(loc, "NoticeSaveDialogFailed", &[("err", &e)]));
+            candidates.push(crate::paths::saved_pages_dir());
+
+            match save_page_bytes_to_dirs(&filename, &bytes, &candidates) {
+                Ok(dest) => {
+                    let path_s = dest.display().to_string();
+                    notices().notify_ok(i18n::tf(loc, "NoticeSavedTo", &[("path", &path_s)]));
+                }
+                Err(e) => {
+                    notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &e)]));
+                }
+            }
+        } else {
+            match save_page_bytes_dialog(&series_name, &ch_name, page_idx, &bytes).await {
+                Ok(SavePageOutcome::Saved(dest)) => {
+                    let path_s = dest.display().to_string();
+                    notices().notify_ok(i18n::tf(loc, "NoticeSavedTo", &[("path", &path_s)]));
+                }
+                Ok(SavePageOutcome::Cancelled) => {}
+                Err(SavePageError::WriteFailed(e)) => {
+                    notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &e)]));
+                }
+                Err(SavePageError::DialogFailed(e)) => {
+                    notices().notify_bad(i18n::tf(loc, "NoticeSaveDialogFailed", &[("err", &e)]));
+                }
             }
         }
     });

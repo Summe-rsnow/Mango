@@ -1,5 +1,6 @@
 //! Virtualized comic chapter grid and novel chapter list inside the Series Detail view.
 
+use bento::shell::{page_horizontal_padding, LayoutMetrics, ViewportClass};
 use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
 
@@ -8,12 +9,27 @@ use crate::i18n;
 use crate::store;
 use crate::ui::{cover_image, focus_ring, radius, t, MOTION_FAST_MS};
 
-pub(super) fn chapters_section() -> impl IntoElement {
+pub(super) fn chapters_section(is_mobile: bool, viewport_w: Signal<f32>) -> impl IntoElement {
     let chapters = computed(|| store::detail().map(|d| d.chapters).unwrap_or_default());
     let is_novel = computed(|| {
         store::detail().is_some_and(|d| d.media_kind == MediaKind::Novel)
     });
     let reduced = reduce_motion();
+
+    let (pad_l, pad_r) = page_horizontal_padding();
+    let metrics = LayoutMetrics::current();
+    let comic_cols = computed(move || {
+        let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
+        let tile_w = metrics.compute_tile_width(inner_w, 12.0);
+        (((inner_w + 12.0) / (tile_w + 12.0)).floor() as usize).clamp(2, 4)
+    });
+    let novel_cols = computed(move || {
+        if ViewportClass::from_width(viewport_w.get(), is_mobile).is_compact() {
+            1usize
+        } else {
+            2usize
+        }
+    });
 
     view()
         .gap_3()
@@ -45,16 +61,27 @@ pub(super) fn chapters_section() -> impl IntoElement {
         )
         .child(
             when(move || is_novel.get(), move || {
-                novel_chapters_list(chapters, reduced)
+                dynamic(move || {
+                    let cols = novel_cols.get();
+                    untracked(move || novel_chapters_list(chapters, cols, is_mobile, reduced))
+                })
             })
-            .otherwise(move || comic_chapters_grid(chapters, reduced)),
+            .otherwise(move || {
+                dynamic(move || {
+                    let cols = comic_cols.get();
+                    untracked(move || comic_chapters_grid(chapters, cols, reduced))
+                })
+            }),
         )
 }
 
 fn novel_chapters_list(
     chapters: Memo<Vec<ChapterSummary>>,
+    cols: usize,
+    is_mobile: bool,
     reduced: bool,
 ) -> impl IntoElement {
+    let row_h = if is_mobile { 48.0 } else { 44.0 };
     virtual_list(
         move || chapters.with(Vec::len),
         move |at| {
@@ -77,7 +104,7 @@ fn novel_chapters_list(
                     )
                 })
                 .w_full()
-                .h(px(44.0))
+                .h(px(row_h))
                 .px_3()
                 .flex_row()
                 .items_center()
@@ -175,18 +202,20 @@ fn novel_chapters_list(
                 )
         },
     )
+    .key(format!("novel-ch-list-{cols}"))
     .keys(move || {
         chapters.with(|list| list.iter().map(|c| c.path.clone()).collect::<Vec<_>>())
     })
-    .columns(2)
+    .columns(cols as u32)
     .column_gap(px(10.0))
     .row_gap(px(8.0))
-    .estimated_item_size(px(44.0))
+    .estimated_item_size(px(row_h))
     .viewport(ListViewport::Parent)
 }
 
 fn comic_chapters_grid(
     chapters: Memo<Vec<ChapterSummary>>,
+    cols: usize,
     reduced: bool,
 ) -> impl IntoElement {
     virtual_list(
@@ -252,10 +281,11 @@ fn comic_chapters_grid(
                 )
         },
     )
+    .key(format!("comic-ch-grid-{cols}"))
     .keys(move || {
         chapters.with(|list| list.iter().map(|c| c.path.clone()).collect::<Vec<_>>())
     })
-    .columns(4)
+    .columns(cols as u32)
     .column_gap(px(12.0))
     .row_gap(px(12.0))
     .estimated_item_size(px(200.0))

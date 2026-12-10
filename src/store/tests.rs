@@ -116,3 +116,59 @@ fn last_page_index_aligns_for_single_and_double_spreads_and_scroll_gap_defaults_
     let defaults = AppSettings::default();
     assert!(defaults.manga_scroll_gap);
 }
+
+#[test]
+fn copy_import_files_sanitizes_filters_and_handles_collisions() {
+    let src_dir = tempfile::tempdir().expect("src tempdir");
+    let dst_dir = tempfile::tempdir().expect("dst tempdir");
+    let lib_dir = dst_dir.path().join("library");
+
+    let cbz_a = src_dir.path().join("Vol 01.CBZ");
+    let epub_a = src_dir.path().join("My..Novel.epub");
+    let txt_a = src_dir.path().join("Story.txt");
+    let zip_dup_src = src_dir.path().join("Vol 01.zip");
+    let ignored_png = src_dir.path().join("cover.png");
+    let subdir = src_dir.path().join("folder");
+    std::fs::create_dir_all(&subdir).unwrap();
+    std::fs::write(&cbz_a, b"cbz-1").unwrap();
+    std::fs::write(&epub_a, b"epub-1").unwrap();
+    std::fs::write(&txt_a, b"txt-1").unwrap();
+    std::fs::write(&zip_dup_src, b"zip-1").unwrap();
+    std::fs::write(&ignored_png, b"png").unwrap();
+
+    // First import: 4 supported files imported, 2 unsupported/dir skipped
+    let (imported, skipped) = library::copy_import_files_into(
+        &[
+            cbz_a.clone(),
+            epub_a,
+            txt_a,
+            zip_dup_src,
+            ignored_png,
+            subdir,
+        ],
+        &lib_dir,
+    )
+    .expect("import succeeds");
+    assert_eq!(imported, 4);
+    assert_eq!(skipped, 2);
+    assert!(lib_dir.join("Vol 01.cbz").exists());
+    assert!(lib_dir.join("My..Novel.epub").exists());
+    assert!(lib_dir.join("Story.txt").exists());
+    assert!(lib_dir.join("Vol 01.zip").exists());
+
+    // Second import of same filename resolves collision with ` (1)` suffix
+    let (imported2, skipped2) =
+        library::copy_import_files_into(std::slice::from_ref(&cbz_a), &lib_dir)
+            .expect("collision import succeeds");
+    assert_eq!(imported2, 1);
+    assert_eq!(skipped2, 0);
+    assert!(lib_dir.join("Vol 01 (1).cbz").exists());
+
+    // Importing a file already inside `lib_dir` does not duplicate it
+    let existing = lib_dir.join("Vol 01.cbz");
+    let (imported3, _) =
+        library::copy_import_files_into(std::slice::from_ref(&existing), &lib_dir)
+            .expect("in-place import succeeds");
+    assert_eq!(imported3, 1);
+    assert!(!lib_dir.join("Vol 01 (2).cbz").exists());
+}

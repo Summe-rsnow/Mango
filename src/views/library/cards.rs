@@ -1,0 +1,423 @@
+//! Virtualized series cover grid & mobile Action Sheet builders for Library & Favorites.
+
+use std::path::Path;
+
+use bento::shell::LayoutMetrics;
+use bento::ui::{ActionSheetItem, ActionSheetTone};
+use nsh_base::{button as base_button, theme};
+use nsh_core::prelude::*;
+
+use crate::db::models::{MediaKind, ReadingStatus, SeriesSummary};
+use crate::i18n;
+use crate::store;
+use crate::ui::{
+    color, cover_image, focus_ring, icons, status_badge_reactive, styled_context_menu,
+    styled_menu_item, styled_menu_item_checked, styled_menu_separator, t,
+};
+
+pub(super) fn cover_box(path: impl Fn() -> Option<String> + Copy + 'static) -> impl IntoElement {
+    cover_image(path, ResizeMode::Cover)
+}
+
+pub(super) fn open_series_action_sheet(item: SeriesSummary) {
+    let path = item.path.clone();
+    let title = item.name.clone();
+    let ch_count = item.chapter_count;
+    let is_novel = item.media_kind == MediaKind::Novel;
+    let loc = store::locale();
+    let sub = Some(SharedString::from(if is_novel {
+        i18n::novel_chapters_count(loc, ch_count)
+    } else {
+        i18n::chapters_count(loc, ch_count)
+    }));
+
+    store::open_action_sheet(title, sub, move || {
+        let live = store::all_series()
+            .into_iter()
+            .find(|s| s.path == path)
+            .unwrap_or_else(|| item.clone());
+        let is_fav = live.is_favorite;
+        let is_completed = live.status == ReadingStatus::Completed;
+
+        let p_open = path.clone();
+        let p_fav = path.clone();
+        let p_edit = path.clone();
+        let p_cover = path.clone();
+        let p_status = path.clone();
+
+        vec![
+            ActionSheetItem::new(t("ContextOpenDetail"), move || {
+                store::open_detail(p_open.clone());
+            })
+            .with_icon(icons::BOOK_OPEN)
+            .with_tone(ActionSheetTone::Primary),
+            ActionSheetItem::new(
+                if is_fav {
+                    t("ContextUnfavorite")
+                } else {
+                    t("ContextFavorite")
+                },
+                move || store::toggle_favorite(&p_fav),
+            )
+            .with_icon(if is_fav {
+                icons::STAR_FILLED
+            } else {
+                icons::STAR
+            }),
+            ActionSheetItem::new(t("ContextEdit"), move || {
+                store::open_quick_edit(&p_edit);
+            })
+            .with_icon(icons::EDIT),
+            ActionSheetItem::new(t("ChangeCover"), move || {
+                store::open_cover_picker(&p_cover);
+            })
+            .with_icon(icons::CAMERA),
+            ActionSheetItem::new(
+                if is_completed {
+                    t("ActionMarkUnread")
+                } else {
+                    t("ActionMarkRead")
+                },
+                move || {
+                    store::set_series_status(
+                        &p_status,
+                        if is_completed {
+                            ReadingStatus::None
+                        } else {
+                            ReadingStatus::Completed
+                        },
+                    );
+                },
+            )
+            .with_icon(icons::CHECK_SQUARE),
+        ]
+    });
+}
+
+pub(super) fn series_virtual_grid(
+    series_list: Memo<Vec<SeriesSummary>>,
+    cols: usize,
+    card_w: Memo<f32>,
+    is_favorites: bool,
+    is_mobile: bool,
+    is_compact: bool,
+) -> impl IntoElement {
+    let reduced = reduce_motion();
+    let metrics = LayoutMetrics::current();
+    let gap = metrics.grid_gap;
+    let show_touch_action = is_mobile || is_compact;
+    let est_h = if show_touch_action {
+        (card_w.get_untracked() * 1.32).round() + 64.0
+    } else {
+        284.0
+    };
+
+    virtual_list(
+        move || series_list.with(Vec::len),
+        move |at| {
+            // Zero per-row local signals: derive everything from `series_list` at `at.index()`.
+            let item = computed(move || series_list.with(|list| list.get(at.index()).cloned()));
+            let is_fav = move || item.with(|s| s.as_ref().is_some_and(|x| x.is_favorite));
+            let is_sel = move || {
+                !is_favorites
+                    && store::select_mode()
+                    && item.with(|s| s.as_ref().is_some_and(|x| store::is_selected(&x.path)))
+            };
+            let status_fn = move || {
+                item.with(|s| s.as_ref().map_or(ReadingStatus::None, |x| x.status))
+            };
+
+            let cover_area = view()
+                .w_full()
+                .h(move || {
+                    if show_touch_action {
+                        px((card_w.get() * 1.32).round())
+                    } else {
+                        px(216.0)
+                    }
+                })
+                .relative()
+                .overflow_hidden()
+                .child(
+                    base_button()
+                        .on_press(move || {
+                            if let Some(s) = item.get_untracked() {
+                                if !is_favorites && store::select_mode() {
+                                    store::toggle_selected(&s.path);
+                                } else {
+                                    store::open_series(s.path);
+                                }
+                            }
+                        })
+                        .accessibility_label(move || {
+                            SharedString::from(
+                                item.with(|s| s.as_ref().map(|x| x.name.clone()).unwrap_or_default()),
+                            )
+                        })
+                        .w_full()
+                        .h_full()
+                        .when(!reduced, |b| b.active(|s| s.opacity(0.92)))
+                        .focus_visible(focus_ring)
+                        .child(cover_image(
+                            move || item.with(|s| s.as_ref().and_then(|x| x.cover_path.clone())),
+                            ResizeMode::Cover,
+                        )),
+                )
+                .child(when(
+                    move || !is_favorites && store::select_mode(),
+                    move || {
+                        view()
+                            .absolute()
+                            .top(px(8.0))
+                            .left(px(8.0))
+                            .w(px(22.0))
+                            .h(px(22.0))
+                            .rounded(px(6.0))
+                            .border_1()
+                            .border_color(move || {
+                                if is_sel() {
+                                    theme().primary
+                                } else {
+                                    theme().border
+                                }
+                            })
+                            .bg(move || {
+                                if is_sel() {
+                                    theme().primary
+                                } else {
+                                    theme().card.opacity(0.85)
+                                }
+                            })
+                            .items_center()
+                            .justify_center()
+                            .pointer_events(PointerEvents::None)
+                            .child(when(is_sel, || {
+                                icons::svg_icon(icons::CHECK, 13.0, move || {
+                                    theme().primary_foreground
+                                })
+                            }))
+                    },
+                ))
+                .child(when(is_fav, || {
+                    view()
+                        .absolute()
+                        .top(px(8.0))
+                        .right(px(8.0))
+                        .w(px(24.0))
+                        .h(px(24.0))
+                        .rounded_full()
+                        .bg(move || theme().card.opacity(0.88))
+                        .items_center()
+                        .justify_center()
+                        .pointer_events(PointerEvents::None)
+                        .child(icons::svg_icon(icons::STAR_FILLED, 13.0, || {
+                            color("star-active")
+                        }))
+                }))
+                .child(when(move || show_touch_action, move || {
+                    base_button()
+                        .test_id("library-card-action-btn")
+                        .on_press(move || {
+                            if let Some(s) = item.get_untracked() {
+                                open_series_action_sheet(s);
+                            }
+                        })
+                        .accessibility_label(move || SharedString::from(t("ActionMore")))
+                        .absolute()
+                        .bottom(px(2.0))
+                        .right(px(2.0))
+                        .w(px(44.0))
+                        .h(px(44.0))
+                        .items_center()
+                        .justify_center()
+                        .active(|s| s.opacity(0.85))
+                        .focus_visible(focus_ring)
+                        .child(
+                            view()
+                                .w(px(28.0))
+                                .h(px(28.0))
+                                .rounded_full()
+                                .border_1()
+                                .border_color(move || theme().border)
+                                .bg(move || theme().card.opacity(0.9))
+                                .items_center()
+                                .justify_center()
+                                .child(icons::svg_icon(
+                                    icons::MORE_HORIZONTAL,
+                                    15.0,
+                                    move || theme().foreground,
+                                )),
+                        )
+                }));
+
+            let footer_area = base_button()
+                .on_press(move || {
+                    if let Some(s) = item.get_untracked() {
+                        if !is_favorites && store::select_mode() {
+                            store::toggle_selected(&s.path);
+                        } else {
+                            store::open_series(s.path);
+                        }
+                    }
+                })
+                .w_full()
+                .flex_1()
+                .px_2p5()
+                .py_2()
+                .justify_between()
+                .gap_1()
+                .child(
+                    text(move || {
+                        item.with(|s| s.as_ref().map(|x| x.name.clone()).unwrap_or_default())
+                    })
+                    .w_full()
+                    .number_of_lines(1)
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || theme().foreground),
+                )
+                .child(
+                    view()
+                        .w_full()
+                        .flex_row()
+                        .items_center()
+                        .justify_between()
+                        .gap_1p5()
+                        .child(when(
+                            move || status_fn() != ReadingStatus::None,
+                            move || status_badge_reactive(status_fn),
+                        ))
+                        .child(
+                            text(move || {
+                                let (ch, is_novel) = item.with(|s| {
+                                    s.as_ref().map_or((0, false), |x| {
+                                        (x.chapter_count, x.media_kind == MediaKind::Novel)
+                                    })
+                                });
+                                if is_novel {
+                                    i18n::novel_chapters_count(store::locale(), ch)
+                                } else {
+                                    i18n::chapters_count(store::locale(), ch)
+                                }
+                            })
+                            .text_xs()
+                            .tabular_nums()
+                            .text_color(move || theme().muted_foreground),
+                        ),
+                );
+
+            let card_body = view()
+                .w_full()
+                .h(move || {
+                    if show_touch_action {
+                        px((card_w.get() * 1.32).round() + 64.0)
+                    } else {
+                        px(284.0)
+                    }
+                })
+                .overflow_hidden()
+                .rounded_xl()
+                .border_1()
+                .border_color(move || {
+                    if is_sel() {
+                        theme().primary
+                    } else {
+                        theme().border
+                    }
+                })
+                .bg(move || theme().card)
+                .hover(|s| s.border_color(move || theme().primary))
+                .child(cover_area)
+                .child(footer_area);
+
+            if is_mobile {
+                card_body.into_element()
+            } else {
+                styled_context_menu()
+                    .trigger(card_body)
+                    .child(styled_menu_item(
+                        move || {
+                            SharedString::from(if is_fav() {
+                                t("ContextUnfavorite")
+                            } else {
+                                t("ContextFavorite")
+                            })
+                        },
+                        move || {
+                            if let Some(s) = item.get_untracked() {
+                                store::toggle_favorite(&s.path);
+                            }
+                        },
+                    ))
+                    .child(styled_menu_separator())
+                    .child(styled_menu_item_checked(
+                        move || status_fn() == ReadingStatus::WantToRead,
+                        move || SharedString::from(t("EditStatusWantToRead")),
+                        move || {
+                            if let Some(s) = item.get_untracked() {
+                                store::set_series_status(&s.path, ReadingStatus::WantToRead);
+                            }
+                        },
+                    ))
+                    .child(styled_menu_item_checked(
+                        move || status_fn() == ReadingStatus::Completed,
+                        move || SharedString::from(t("EditStatusCompleted")),
+                        move || {
+                            if let Some(s) = item.get_untracked() {
+                                store::set_series_status(&s.path, ReadingStatus::Completed);
+                            }
+                        },
+                    ))
+                    .child(styled_menu_item_checked(
+                        move || status_fn() == ReadingStatus::OnHold,
+                        move || SharedString::from(t("EditStatusOnHold")),
+                        move || {
+                            if let Some(s) = item.get_untracked() {
+                                store::set_series_status(&s.path, ReadingStatus::OnHold);
+                            }
+                        },
+                    ))
+                    .child(styled_menu_item_checked(
+                        move || status_fn() == ReadingStatus::None,
+                        move || SharedString::from(t("EditStatusNone")),
+                        move || {
+                            if let Some(s) = item.get_untracked() {
+                                store::set_series_status(&s.path, ReadingStatus::None);
+                            }
+                        },
+                    ))
+                    .child(styled_menu_separator())
+                    .child(styled_menu_item(
+                        move || SharedString::from(t("ContextEdit")),
+                        move || {
+                            if let Some(s) = item.get_untracked() {
+                                store::open_quick_edit(&s.path);
+                            }
+                        },
+                    ))
+                    .child(styled_menu_item(
+                        move || SharedString::from(t("SettingsOpenDir")),
+                        move || {
+                            if let Some(s) = item.get_untracked() {
+                                if let Err(err) =
+                                    bento::shell::reveal_in_file_manager(Path::new(&s.path))
+                                {
+                                    store::notices().notify_bad(err.to_string());
+                                }
+                            }
+                        },
+                    ))
+                    .into_element()
+            }
+        },
+    )
+    .key(format!("series-grid-{cols}"))
+    .keys(move || {
+        series_list.with(|items| items.iter().map(|s| s.path.clone()).collect::<Vec<_>>())
+    })
+    .columns(cols as u32)
+    .column_gap(px(gap))
+    .row_gap(px(gap))
+    .estimated_item_size(px(est_h))
+    .viewport(ListViewport::Parent)
+}

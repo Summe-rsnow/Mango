@@ -2,10 +2,10 @@
 
 ## 1. Product Purpose & Targets
 
-**Mango** (`nsh-app-mango`) is a lightweight, high-performance native desktop local manga & novel reader built on **Native Shell (NSH 0.8.0)**, **`Bento` (`v1.11.0`)**, and **`Mochi` (`v1.3.0`)**.
+**Mango** (`nsh-app-mango`) is a lightweight, high-performance native dual-platform (Desktop & Android) local manga & novel reader built on **Native Shell (NSH 0.8.0)**, **`Bento` (`v1.12.0`)**, and **`Mochi` (`v1.3.1`)**.
 
-- **Primary target**: Windows desktop (`minSize: 900x600`, hidden `48px` native title bar, pointer + keyboard-first workflow, bilingual `zh-CN` / `en-US`).
-- **Secondary compatibility**: macOS and Linux desktop targets compile cleanly with cross-platform directory pickers and file-manager integration (`bento::shell::open_directory`).
+- **Desktop targets**: Windows, macOS, and Linux (`minSize: 900x600`, hidden `48px` native title bar, `200px` sidebar, system tray, pointer + keyboard-first workflow, bilingual `zh-CN` / `en-US`).
+- **Mobile target (Android)**: Edge-to-Edge adaptive layout (`ViewportClass` + `LayoutMetrics::current()` + `effective_safe_insets()`), notch/cutout-aware compact top bar with collapsible search, floating 3-tab capsule dock (`Library` / `Favorites` / `Settings`) with scroll auto-hide and gesture-bar / R-corner clearance, `44pt` minimum touch targets, bottom `action_sheet` card actions, hardware back-stack handling (`on_back_press`), and file import (`.cbz`/`.zip`/`.epub`/`.txt`) into app-private library storage.
 - **Visual family**: Follows the Bento Light & Dark design system (`theme.json`), `0.5rem` (`8px`) base radius, crisp `1pt` hairlines, 4pt spacing grid, and virtualized grids/lists for responsive browsing of large local libraries and multi-hundred-page CBZ/ZIP chapters.
 - **Core tasks**:
   1. Scan local comic directories (folder-based chapters, flat single-chapter directories, mixed `.cbz`/`.zip` archives) and keep metadata/progress in `redb`.
@@ -51,23 +51,38 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
 
 ## 3. Window & Screen Architecture
 
-### Main Shell (Library / Favorites / Detail / Settings)
+### Main Shell (Desktop & Android Adaptive)
 
 ```text
+Desktop (Expanded / Medium):
 +------------------------------------------------------------------------------+
-| [logo-mark] Mango [v1.1.1]    [Search...] [Scan] [Select]   [Lang] [S/L/D]   | 48px Hidden Title Bar
+| [logo-mark] Mango [v1.5.0]    [Route Title] [Scanning]   [Refresh][About][S/L/D] | 48px Title Bar
 +--------------------+---------------------------------------------------------+
-| Sidebar (208px)    | Active Workspace View (flex_1)                          |
+| Sidebar (200px)    | Active Workspace View (flex_1)                          |
 |  - Library         |   - Library / Favorites: Continue Reading banner,       |
 |  - Favorites       |     Filter pills, Sort controls, Batch bar (in Select), |
 |  - Settings        |     virtual_list responsive SeriesCard grid             |
 |                    |   - Detail: Toolbar (Back/Edit/Status/Star), Hero Cover |
 |  ---               |     & Metadata, Continue Reading CTA, Inline Edit form, |
-|  - About...        |     virtual_list Chapter grid                         |
-|  [Scan Status]     |   - Settings: Mode/Layout/Fit/RTL/AutoRead/Lang/Theme/  |
-|                    |     Comic Root Directories (Add/Open/Remove)            |
+|  [Locale Toggle]   |     virtual_list Chapter grid                         |
 +--------------------+---------------------------------------------------------+
-  Overlays: Quick Edit Modal | Cover Picker Modal | About / Update Dialog | Notice Toast
+
+Android / Compact (Edge-to-Edge):
++------------------------------------+
+| [Safe Top: Notch / Cutout Inset]   |
+| [logo] Title     [⟳][🔍][🌐][ⓘ]   | mobile_top_bar_with_below
+| [Collapsible Search Input]         |
++------------------------------------+
+| Active Workspace (page_horizontal_padding + bottom_scroll_clearance)        |
+|   - Library / Favorites: 3-col cards w/ 44pt Action Sheet button            |
+|   - Detail: safe-area toolbar + stacked Hero + responsive Chapter grid      |
+|   - Settings: Import Files (.cbz/.zip/.epub/.txt) + Manual Dir + Picker     |
+|        +------------------------+  |
+|        |  📚     ⭐      ⚙     |  | floating_dock (scroll auto-hide)
+|        +------------------------+  |
+| [Safe Bottom: Gesture Bar Inset]   |
++------------------------------------+
+  Overlays: Mobile Action Sheet | Quick Edit | Cover Picker | About | Mobile-Aware Notice
 ```
 
 ### Immersive Reader (Full-Window Workspace Mode)
@@ -89,39 +104,27 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
 
 ### Screen Specifications
 
-1. **Title Bar (`48px`, `bento::shell::title_bar_shell`)**
-   - Hidden when `Route::Reader` is active so reading uses 100% of the window; visible in Library, Favorites, Detail, and Settings.
-   - Left: `logo-mark.svg` + `Mango` + `v1.1.1` pill via `title_bar_brand_clickable`.
-   - Center: Contextual route title or search input (`search_input_reactive`).
-   - Right: Quick locale toggle (`中文` / `EN`) + `bento::shell::title_bar_right_with_theme` (`System / Light / Dark`).
-2. **Sidebar (`208px`, `theme().sidebar`)**
-   - Uses `bento::ui::sidebar_nav_item_reactive` for `Library`, `Favorites`, `Settings` (with live counts/badges), plus an `About…` button and scanning/library summary footer.
-3. **Library & Favorites Grid**
-   - Optional `Continue Reading` banner linking directly to the last-read series/chapter.
-   - Filter bar (`All`, `WantToRead`, `Completed`, `OnHold`, and `Favorites` in Library) using `filter_chip`.
-   - Sort controls (`Name` / `Status` with ascending/descending toggle) + `Select` mode toggle (Library).
-   - When `Select` mode is active with >=1 selected card, reveals the Batch Action Bar (`Selected N`, `Favorite`, `Set Status`, `Exit Select`). Note: destructive/disk-renaming standardization is intentionally omitted.
-   - Virtualized grid rows (`virtual_list`) of fixed-geometry `SeriesCard`s (184×264pt, cover image, favorite badge with `star-active`, status dot + explicit status text/count, zero per-row signals).
-   - Right-click `styled_context_menu` on cards: Toggle Favorite, Set Status submenu/items, Quick Edit.
-4. **Series Detail**
-   - Top toolbar: Back button, Edit toggle, Status segmented pills, Favorite star toggle.
-   - Hero section: 176×248pt cover (with clickable camera overlay when editing to open Cover Picker), Title, Author, Language, Type, Chapter count, Tag pills, Summary, and `Continue Reading` CTA showing last chapter & page.
-   - Inline Edit panel: Name, Author, Language, Type, `bento::ui::tag_input` for Tags, `textarea` for Summary, Save/Cancel buttons.
-   - Virtualized Chapter Section: Comics render a 4-column thumbnail grid (`h=200pt` with cover preview, title, page count); Novels render a compact 2-column chapter list (`h=44pt` rows with tabular index, title, active reading badge, and character count / illustration tag, zero thumbnail placeholders).
-5. **Immersive Reader**
-   - Switches the window to frameless chrome (`mochi::hud::bind_frameless_reader_chrome`, `WindowFrameStyle::None`) while `Route::Reader` or `Route::NovelReader` is active (preserving exact visible bounds in normal mode and restoring `WindowFrameStyle::Default` + `48px` hidden title bar upon exit), and renders native-hit-tested (`window_control`) Minimize, Maximize/Restore, and Close buttons inside the floating top HUD bar (hidden in fullscreen). Toggling the reader HUD hides the top-right window controls together with the HUD bar so zero chrome floats over comic pages.
-   - Always renders with the dark palette (`reader_dark(...)` locking `theme()` tokens and `reader-*` tokens to their `.dark` values) regardless of whether the outer application theme is `System`, `Light`, or `Dark` — including canvas, HUD bars, window controls, tooltips, segmented controls, switches, Chapter Picker, Quick Settings, and Page Jump popover.
-   - Uses `reader-canvas` background; supports **Scroll** (vertical virtualized strip of pages) and **PageFlip** (Single or Double spread, respecting `RTL` reading direction).
-   - Fit modes: `Width`, `Height`, `Best`, `Actual`. Zoom `0.25..=5.0` with pan offsets (`pan_x`, `pan_y`) and reset (`0` key or toolbar reset button).
-   - Supports `Mochi v1.3.0` reader bottom status bar (clock, battery, chapter/page progress; toggleable in Settings and Reader Quick Settings), `manga_scroll_gap` (page gap toggle in Scroll mode), seamless `prev_chapter_at_end` when turning backward from page 1 of a chapter, single-page image export (`save_page_bytes_dialog` supporting both folder files and `.cbz`/`.zip` archive entries), and novel vertical padding / paragraph spacing controls.
-   - Settings → Appearance supports dynamic theme accent switching (`bento::ui::accent_color_picker` curated presets + custom `#RRGGBB` hex input, preserving Mango's default blue palette as `"default"`).
-   - Clicking/double-clicking canvas toggles HUD (`hud_visible`); `styled_popover` hosts Chapter Picker (when >1 chapter), Quick Settings (Mode, Layout, Fit Mode, RTL, Zoom Reset), and **Page Jump** (clicking the center `current / total` pill opens a compact dark numeric input popover anchored above the pill, auto-focused with current page placeholder; Enter or confirm button jumps to `1..=total` clamped cleanly in both Scroll and PageFlip modes, aligning to spread start in Double mode; Escape or clicking outside cancels without exiting Reader or breaking reader shortcuts).
-   - Preloads current page + next 4 pages asynchronously via `image_loader` and saves reading progress with 500ms debounce (plus immediate flush on chapter switch or exit).
-6. **Modals & Overlays**
-   - **Quick Edit Modal** (`bento::ui::modal_dialog`): Edit series Name, Author, Language, Type, Tags (`tag_input`), Summary.
-   - **Cover Picker Modal** (`bento::ui::modal_dialog`): Upload custom local image via file dialog or choose from first 3 chapters' pages (grid of thumbnails).
-   - **About & Update Dialog** (`bento::updater::about_dialog`): Displays Mango metadata, license, GitHub repo, and GitHub Releases SemVer update checker.
-   - **Notice Toast** (`bento::shell::NoticeCenter`): Bottom-centered non-blocking feedback (3s info/ok/warn, 6s error).
+1. **Adaptive Shell (`src/shell/{mod,desktop,mobile,workspace}.rs`)**
+   - Tracks `viewport_w` via `on_layout` and switches cleanly between `desktop::expanded_shell` and `mobile::compact_shell` using `ViewportClass::from_width(w, is_mobile).is_compact()`.
+   - **Desktop (`desktop.rs`)**: Hidden `48px` title bar (`bento::shell::title_bar_shell`), `200px` left sidebar (`Library`, `Favorites`, `Settings`, locale switcher), system tray, window placement persistence, close-confirmation dialog, and `bind_frameless_reader_chrome`.
+   - **Mobile (`mobile.rs`)**: Uses `bento::shell::{mobile_top_bar_with_below, mobile_touch_icon, floating_dock, floating_dock_item}` with `effective_safe_insets()` top/side/bottom R-corner margins, collapsible search bar, `44pt` circular top-bar touch icons (Rescan, Search, Language, About), and a 3-tab floating capsule dock (`Library`, `Favorites`, `Settings`) with live count badges and scroll auto-hide (`set_mobile_scroll_offset`).
+   - **Hardware Back Stack (`handle_mobile_back`)**: `on_back_press` dismisses in strict priority order: mobile search bar → `active_action_sheet` → modal overlays / reader popovers → select mode → reader → detail → `Library` (returns `false` on root `Library`).
+2. **Library & Favorites Grid (`src/views/library/{mod,cards}.rs`)**
+   - Driven by `LayoutMetrics::current()`, `page_horizontal_padding()`, `bottom_scroll_clearance()`, and `ViewportClass` (3 balanced columns on phones, scaling up to 6 columns on wide desktops).
+   - Scrollable filter chips (`All`, `Comics`, `Novels`, `WantToRead`, `Completed`, `OnHold`, `Favorites`) and sort toggle (`Name` / `Status`), plus `BatchBar` when `Select` mode is active.
+   - Desktop cards use right-click `styled_context_menu`; mobile/compact cards expose a `44x44pt` touch action button opening `bento::ui::action_sheet` (View Details, Favorite/Unfavorite, Quick Edit, Cover Picker, Mark Read/Unread) and hide desktop-only `reveal_in_file_manager`.
+3. **Series Detail (`src/views/detail/{mod,hero,chapters,edit_form}.rs`)**
+   - Safe-area top toolbar (`effective_safe_insets().top + 4.0` on mobile), `44pt` touch targets, horizontally scrollable status chips on compact widths, and desktop-only `reveal_in_file_manager` hidden on mobile.
+   - Stacks cover above metadata on narrow/mobile widths (`ViewportClass::is_compact()`), stacks inline edit form rows vertically, and adapts comic chapter grid (2–4 cols) and novel chapter list (1–2 cols, `48pt` rows on mobile) with `bottom_scroll_clearance()`.
+4. **Settings & Cross-Platform Storage (`src/views/settings.rs`, `src/paths.rs`)**
+   - `src/paths.rs` resolves `data_dir()`, `default_db_path()`, `default_library_dir()`, and `saved_pages_dir()` cleanly for Desktop and Android (`HOME` / `/data/data/com.xcmm.mango/files`).
+   - Library section adds **Import Files...** (`OpenDialog::files()` for `.cbz`/`.zip`/`.epub`/`.txt`, safely copied in background `blocking` task with `bento::sanitize_filename_segment` & collision suffixes into `default_library_dir()` and auto-scanned) and **Manual Directory Input** alongside folder picker, while hiding desktop-only `open_directory` on mobile.
+5. **Immersive Reader (`src/views/{reader,novel_reader}.rs`, `src/store/reader.rs`)**
+   - Uses `StatusBarSetting::default().hidden(true).foreground(StatusBarStyle::Light)` on a hidden `screen()` during immersive reading (`Route::Reader` | `Route::NovelReader`).
+   - Always renders with dark `reader-canvas` / `reader-overlay` tokens (or selected novel preset), supports Scroll / PageFlip / Single / Double / RTL, Fit modes, zoom/pan, Page Jump popover, and `Mochi v1.3.1` bottom status bar.
+   - Saving a comic page uses `SaveDialog` on desktop and `mochi::image_cache::save_page_bytes_to_dirs` (targeting `/storage/emulated/0/Pictures/Mango`, `/sdcard/Pictures/Mango`, `dirs::picture_dir()/Mango`, and `paths::saved_pages_dir()`) on mobile.
+6. **Modals & Overlays (`src/dialogs/mod.rs`)**
+   - **Quick Edit Modal**, **Cover Picker Modal**, **About & Update Dialog**, **Mobile Action Sheet** (`bento::ui::action_sheet`), and **Mobile-Aware Notice Toast** (`bento::shell::mobile_aware_notice_overlay`).
 
 ---
 
@@ -156,7 +159,10 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
 | **Novel Reader (`novel_reader.rs`)** | Inline EPUB illustration lightbox & theme/typography popovers | `styled_popover` origin-anchored scale & fade (`instant`); full-window scrim lightbox | Instant show/hide | [x] |
 | **Modals (`dialogs/`)** | Quick Edit, Cover Picker, About / Update dialogs | `bento::ui::modal_dialog` scrim fade + surface rise (`8pt`, `slow`, ease-out) | Instant appear/dismiss | [ ] |
 | **Context Menu** | Right-click menu on SeriesCard | `bento::ui::styled_context_menu` anchored popup scale + fade (`fast`) | Instant appear/dismiss | [ ] |
-| **Notice Toast** | Scan complete / error / saved toast | `bento::ui::notice_toast` bottom-edge reveal (`base`, ease-out) | Instant appear/dismiss | [ ] |
+| **Notice Toast** | Scan complete / error / saved toast | `bento::shell::mobile_aware_notice_overlay` bottom-edge reveal (`base`, ease-out) above floating dock on mobile | Instant appear/dismiss | [x] |
+| **Mobile Top Bar (`mobile.rs`)** | Collapsible search bar & `mobile_touch_icon` press | Conditional search row mount; `44pt` touch icon tint (`fast`) + `scale(0.95)` | Instant show/hide, no scale | [x] |
+| **Mobile Floating Dock (`mobile.rs`)** | Scroll auto-hide & tab switch | `bento::shell::floating_dock` `translate_y(0 <-> 112pt)` + opacity (`200ms`) driven by `set_mobile_scroll_offset`; `floating_dock_item` pill (`fast`) | Instant jump (`0ms`), no slide | [x] |
+| **Mobile Action Sheet (`library/cards.rs`)** | Bottom sheet open / dismiss | `bento::ui::action_sheet` `FadeInUp` card entrance + scrim backdrop + `48pt` row washes (`fast`) | Instant appear/dismiss | [x] |
 | **Loading / Async** | Library scan & async page/cover decoding | `action_busy` disabled state + `busy` accessibility flag; reader spinner while page decodes | Static busy label/indicator | [ ] |
 
 ---

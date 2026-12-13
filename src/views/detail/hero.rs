@@ -1,60 +1,49 @@
-//! Hero section of the Series Detail view (cover art, metadata chips, tags, summary, and Continue Reading CTA).
+//! Hero section of the Series Detail view (cover art with §06 Shared Element `X` target,
+//! metadata chips, tags, summary, and Continue Reading CTA).
 
-use nsh_base::{button as base_button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::{MediaKind, ReadingStatus};
 use crate::i18n;
 use crate::store;
 use crate::ui::{
-    action_with_icon, color, cover_image, focus_ring, icons, status_badge_reactive, t, ButtonKind,
+    action_with_icon, border_color, cover_edit_scrim_button, cover_image, icons, radius_tier,
+    shared_element_transition, status_badge_reactive, surface_color, t, text_color_role,
+    BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole,
 };
 
-fn cover_card(is_mobile: bool, compact: bool, reduced: bool) -> impl IntoElement {
+fn cover_card(is_mobile: bool, compact: bool) -> impl IntoElement {
     let w = if compact { 148.0 } else { 176.0 };
     let h = if compact { 208.0 } else { 248.0 };
 
     view()
+        .test_id("detail-hero-cover")
+        .shared_element(store::detail_shared_element_key)
+        .shared_transition(shared_element_transition)
         .w(px(w))
         .h(px(h))
         .flex_shrink_0()
         .relative()
-        .rounded_xl()
+        .rounded(move || radius_tier(RadiusTier::Lg))
         .overflow_hidden()
         .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
+        .border_color(move || border_color(BorderRole::Subtle))
+        .bg(move || surface_color(SurfaceRole::Raised))
         .child(cover_image(
             || store::detail().and_then(|d| d.cover_path),
             ResizeMode::Cover,
         ))
         .child(when(store::detail_edit_mode, move || {
-            base_button()
-                .on_press(|| {
+            cover_edit_scrim_button(
+                is_mobile,
+                move || SharedString::from(t("ChangeCover")),
+                || {
                     if let Some(d) = untracked(store::detail) {
                         store::open_cover_picker(&d.path);
                     }
-                })
-                .accessibility_label(move || SharedString::from(t("ChangeCover")))
-                .absolute()
-                .inset_0()
-                .min_h(px(if is_mobile { 44.0 } else { 32.0 }))
-                .items_center()
-                .justify_center()
-                .gap_1p5()
-                .bg(move || color("scrim"))
-                .hover(|s| s.opacity(0.95))
-                .when(!reduced, |b| b.active(|s| s.opacity(0.85)))
-                .focus_visible(focus_ring)
-                .child(icons::svg_icon(icons::CAMERA, 24.0, move || {
-                    theme().primary_foreground
-                }))
-                .child(
-                    text(move || t("ChangeCover"))
-                        .text_xs()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || theme().primary_foreground),
-                )
+                },
+            )
         }))
 }
 
@@ -246,8 +235,6 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
 }
 
 pub(super) fn hero_section(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
-    let reduced = reduce_motion();
-
     dynamic(move || {
         let is_cmp = compact.get();
         if is_cmp {
@@ -255,7 +242,7 @@ pub(super) fn hero_section(is_mobile: bool, compact: Memo<bool>) -> impl IntoEle
                 .w_full()
                 .items_center()
                 .gap_4()
-                .child(cover_card(is_mobile, true, reduced))
+                .child(cover_card(is_mobile, true))
                 .child(metadata_column(is_mobile))
                 .into_element()
         } else {
@@ -264,7 +251,7 @@ pub(super) fn hero_section(is_mobile: bool, compact: Memo<bool>) -> impl IntoEle
                 .flex_row()
                 .items_start()
                 .gap_6()
-                .child(cover_card(is_mobile, false, reduced))
+                .child(cover_card(is_mobile, false))
                 .child(view().flex_1().min_w(px(0.0)).child(metadata_column(is_mobile)))
                 .into_element()
         }
@@ -282,13 +269,18 @@ fn meta_chip(
         .child(
             text(label)
                 .text_xs()
-                .text_color(move || theme().muted_foreground),
+                .text_color(move || text_color_role(TextRole::Secondary)),
         )
-        .child(text(":").text_xs().text_color(move || theme().muted_foreground))
+        .child(
+            text(":")
+                .text_xs()
+                .text_color(move || text_color_role(TextRole::Secondary)),
+        )
         .child(
             text(value)
                 .text_xs()
+                .tabular_nums()
                 .font_weight(FontWeight::MEDIUM)
-                .text_color(move || theme().foreground),
+                .text_color(move || text_color_role(TextRole::Primary)),
         )
 }

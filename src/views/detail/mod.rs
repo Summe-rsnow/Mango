@@ -10,14 +10,14 @@ use bento::shell::{
     bottom_scroll_clearance, effective_safe_insets, is_mobile_platform, page_horizontal_padding,
     ViewportClass,
 };
-use nsh_base::{button as base_button, theme};
 use nsh_core::prelude::*;
 
 use crate::db::models::ReadingStatus;
-use crate::store;
+use crate::store::{self, DetailTransitionKind};
 use crate::ui::{
-    action_with_icon, color, empty_state, filter_chip, focus_ring, icon_action_with_tip, icons,
-    radius, t, ButtonKind, IconKind,
+    action_with_icon, border_color, detail_favorite_button, empty_state, filter_chip,
+    icon_action_with_tip, icons, is_reduced_motion, surface_color, t, trigger_layout_animation,
+    BorderRole, ButtonKind, IconKind, MotionToken, SurfaceRole, NAVIGATION_MS, NAVIGATION_SHIFT_PT,
 };
 
 use chapters::chapters_section;
@@ -32,9 +32,31 @@ pub fn detail_screen() -> impl IntoElement {
         computed(move || ViewportClass::from_width(viewport_w.get(), is_mobile).is_compact());
     let (pad_l, pad_r) = page_horizontal_padding();
 
+    // `N` (260ms fade + <=8pt shift) runs ONLY when `X` shared-element is not active
+    // and `is_reduced_motion()` is false.
+    let enter_opacity = animated_value(1.0);
+    let enter_y = animated_value(0.0);
+    if untracked(store::detail_transition_kind) == DetailTransitionKind::Navigation
+        && !untracked(is_reduced_motion)
+    {
+        enter_opacity.set(0.0);
+        enter_y.set(NAVIGATION_SHIFT_PT);
+        enter_opacity.timing(1.0, NAVIGATION_MS, Easing::EaseOut);
+        enter_y.timing(0.0, NAVIGATION_MS, Easing::EaseOut);
+    }
+    effect(move || {
+        if is_reduced_motion() {
+            enter_opacity.set(1.0);
+            enter_y.set(0.0);
+        }
+    });
+
     view()
+        .test_id("detail-screen")
         .flex_1()
         .h_full()
+        .bind_opacity(&enter_opacity)
+        .bind_translate_y(&enter_y)
         .on_layout(move |b: &Bounds<Points>| {
             let w = b.size.width.0;
             if w > 0.0 && (w - viewport_w.get_untracked()).abs() > 2.0 {
@@ -144,45 +166,29 @@ fn detail_toolbar(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
             })
         },
         || false,
-        store::toggle_detail_edit_mode,
+        || {
+            trigger_layout_animation(MotionToken::Layout);
+            store::toggle_detail_edit_mode();
+        },
     );
 
-    let fav_btn = base_button()
-        .on_press(|| {
-            if let Some(d) = untracked(store::detail) {
-                store::toggle_favorite(&d.path);
-            }
-        })
-        .accessibility_label(move || {
+    let fav_btn = detail_favorite_button(
+        is_mobile,
+        is_fav,
+        move || {
             SharedString::from(if is_fav() {
                 t("ContextUnfavorite")
             } else {
                 t("ContextFavorite")
             })
-        })
-        .h(px(if is_mobile { 44.0 } else { 30.0 }))
-        .px_2p5()
-        .flex_row()
-        .items_center()
-        .gap_1p5()
-        .rounded(radius)
-        .border_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().background)
-        .hover(|s| s.bg(move || theme().accent))
-        .focus_visible(focus_ring)
-        .child(icons::svg_icon(icons::STAR_FILLED, 14.0, move || {
-            if is_fav() {
-                color("star-active")
-            } else {
-                theme().muted_foreground.opacity(0.5)
+        },
+        move || SharedString::from(t("EditFavoriteLabel")),
+        || {
+            if let Some(d) = untracked(store::detail) {
+                store::toggle_favorite(&d.path);
             }
-        }))
-        .child(
-            text(move || t("EditFavoriteLabel"))
-                .text_xs()
-                .text_color(move || theme().foreground),
-        );
+        },
+    );
 
     let left_group = view()
         .flex_row()
@@ -235,8 +241,8 @@ fn detail_toolbar(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
         .pb_2p5()
         .gap_2()
         .border_b_1()
-        .border_color(move || theme().border)
-        .bg(move || theme().card)
+        .border_color(move || border_color(BorderRole::Subtle))
+        .bg(move || surface_color(SurfaceRole::Raised))
         .child(
             view()
                 .w_full()

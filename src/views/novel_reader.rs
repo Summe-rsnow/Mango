@@ -66,7 +66,7 @@ pub fn novel_reader_screen(win: WindowRef) -> impl IntoElement {
         close_popovers: Rc::new(store::close_reader_popovers),
         go_back: Rc::new(store::go_back_from_reader),
         image_src_for: Rc::new(store::image_src_for),
-        request_image: Rc::new(store::request_image),
+        request_image: Rc::new(store::request_reader_image),
     };
-    mochi::novel_reader_screen(win, host)
+    mochi::novel_reader_screen_with_hooks(win, host, store::reader_image_hooks())
 }

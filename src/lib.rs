@@ -12,8 +12,8 @@ pub mod store;
 pub mod ui;
 pub mod views;
 
+use bento::ui::{surface_color, text_color_role, SurfaceRole, TextRole};
 use bento::AppMeta;
-use nsh_base::theme;
 use nsh_core::prelude::*;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -50,9 +50,9 @@ pub fn App() -> impl IntoElement {
                     let preset = store::settings().novel_theme;
                     bento::ui::color(preset.bg_token())
                 }
-                _ => theme().background,
+                _ => surface_color(SurfaceRole::Base),
             })
-            .text_color(move || theme().foreground)
+            .text_color(move || text_color_role(TextRole::Primary))
             .child(shell::screen())
     };
 

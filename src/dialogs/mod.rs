@@ -1,14 +1,15 @@
 //! Modal dialog overlays for Mango: About/Updates, Quick Edit, and Cover Picker.
 
-use nsh_base::{button as base_button, theme};
+use nsh_base::theme;
 use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    action, action_with_icon, cover_image, empty_state, focus_ring, form_field,
-    icon_action_with_tip, icons, modal_dialog, radius, t, tag_input, text_field_reactive,
-    textarea_reactive, ButtonKind, IconKind, MOTION_FAST_MS,
+    action, action_with_icon, border_color, cover_candidate_tile, empty_state, form_field,
+    icon_action_with_tip, icons, modal_dialog, radius_tier, surface_color, t, tag_input,
+    text_field_reactive, textarea_reactive, BorderRole, ButtonKind, IconKind, RadiusTier,
+    SurfaceRole,
 };
 
 /// About & GitHub Releases update-check modal overlay.
@@ -212,9 +213,9 @@ pub fn cover_picker_dialog_overlay() -> impl IntoElement {
                         || {
                             view()
                                 .h(px(180.0))
-                                .rounded(radius)
+                                .rounded(move || radius_tier(RadiusTier::Md))
                                 .border_1()
-                                .border_color(move || theme().border)
+                                .border_color(move || border_color(BorderRole::Subtle))
                                 .child(empty_state(
                                     move || SharedString::from(t("NoCandidates")),
                                     || SharedString::from(""),
@@ -224,10 +225,10 @@ pub fn cover_picker_dialog_overlay() -> impl IntoElement {
                     .otherwise(|| {
                         scroll()
                             .h(px(320.0))
-                            .rounded(radius)
+                            .rounded(move || radius_tier(RadiusTier::Md))
                             .border_1()
-                            .border_color(move || theme().border)
-                            .bg(move || theme().muted)
+                            .border_color(move || border_color(BorderRole::Subtle))
+                            .bg(move || surface_color(SurfaceRole::Inset))
                             .child(
                                 view()
                                     .p_3()
@@ -238,39 +239,24 @@ pub fn cover_picker_dialog_overlay() -> impl IntoElement {
                                         store::cover_candidates,
                                         |p| p.clone(),
                                         |path_sig, idx_sig| {
-                                            let reduced = reduce_motion();
-                                            base_button()
-                                                .on_press(move || {
-                                                    let p = path_sig.get_untracked();
-                                                    store::pick_cover(&p);
-                                                })
-                                                .accessibility_label(move || {
+                                            cover_candidate_tile(
+                                                move || {
                                                     SharedString::from(format!(
                                                         "{} #{}",
                                                         t("ChangeCover"),
                                                         idx_sig.get() + 1
                                                     ))
-                                                })
-                                                .w(px(112.0))
-                                                .h(px(156.0))
-                                                .overflow_hidden()
-                                                .rounded(radius)
-                                                .border_1()
-                                                .border_color(move || theme().border)
-                                                .bg(move || theme().card)
-                                                .hover(|s| s.border_color(move || theme().primary))
-                                                .when(!reduced, |b| b.active(|s| s.scale(0.97)))
-                                                .transition_transform()
-                                                .duration(MOTION_FAST_MS)
-                                                .focus_visible(focus_ring)
-                                                .child(cover_image(
-                                                    move || {
-                                                        let p = path_sig.get();
-                                                        store::request_image(&p);
-                                                        Some(p)
-                                                    },
-                                                    ResizeMode::Cover,
-                                                ))
+                                                },
+                                                move || {
+                                                    let p = path_sig.get();
+                                                    store::request_image(&p);
+                                                    Some(p)
+                                                },
+                                                move || {
+                                                    let p = path_sig.get_untracked();
+                                                    store::pick_cover(&p);
+                                                },
+                                            )
                                         },
                                     )),
                             )

@@ -172,3 +172,78 @@ fn copy_import_files_sanitizes_filters_and_handles_collisions() {
     assert_eq!(imported3, 1);
     assert!(!lib_dir.join("Vol 01 (2).cbz").exists());
 }
+
+#[test]
+fn mango_keymap_registry_defaults_reject_f11_detect_conflicts_and_roundtrip_json() {
+    use bento::keymap::{
+        actions as keymap_actions, KeymapRebindError, PersistedKeymap, ShortcutValidationError,
+    };
+    use nsh_core::platform::Os;
+
+    let mut reg = build_mango_keymap_registry();
+    let os = Os::Windows;
+
+    assert_eq!(
+        reg.effective_shortcut(keymap_actions::APP_SETTINGS),
+        Some("mod+,")
+    );
+    assert_eq!(
+        reg.effective_shortcut(keymap_actions::SEARCH_FOCUS),
+        Some("mod+f")
+    );
+    assert_eq!(
+        reg.effective_shortcut(keymap_actions::APP_REFRESH),
+        Some("mod+r")
+    );
+    assert_eq!(
+        reg.effective_shortcut(keymap_actions::NAVIGATION_BACK),
+        Some("alt+left")
+    );
+    assert_eq!(
+        reg.effective_shortcut(keymap_actions::WINDOW_FULLSCREEN),
+        Some("alt+enter")
+    );
+    assert_eq!(
+        reg.effective_shortcut(keymap_actions::READER_NEXT_PAGE),
+        Some("n")
+    );
+    assert_eq!(
+        reg.effective_shortcut(keymap_actions::READER_PREVIOUS_PAGE),
+        Some("p")
+    );
+    assert_eq!(
+        reg.effective_shortcut(keymap_actions::READER_TOGGLE_HUD),
+        Some("h")
+    );
+
+    // F11 is OS-reserved and must be rejected safely.
+    assert!(matches!(
+        reg.rebind(keymap_actions::WINDOW_FULLSCREEN, "F11", os),
+        Err(KeymapRebindError::Validation(
+            ShortcutValidationError::Reserved { .. }
+        ))
+    ));
+
+    // Overlapping Global (`app.settings`) and Page("main") (`search.focus`) conflict cleanly.
+    assert!(matches!(
+        reg.rebind(keymap_actions::SEARCH_FOCUS, "ctrl+,", os),
+        Err(KeymapRebindError::Conflict {
+            ref existing_action_id,
+            ..
+        }) if existing_action_id == keymap_actions::APP_SETTINGS
+    ));
+
+    // Reader page scope does NOT conflict with Page("main").
+    assert!(reg
+        .rebind(keymap_actions::READER_TOGGLE_HUD, "ctrl+f", os)
+        .is_ok());
+
+    let json = reg.to_persisted().to_json_string().unwrap();
+    let parsed = PersistedKeymap::from_json_str(&json).unwrap();
+    let mut restored = build_mango_keymap_registry();
+    restored.apply_persisted(&parsed, os);
+    assert_eq!(
+        restored.effective_shortcut(keymap_actions::READER_TOGGLE_HUD),
+        Some("ctrl+f")
+    );
+}

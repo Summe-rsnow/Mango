@@ -2,27 +2,31 @@
 //! window placement persistence, desktop shortcuts, and frameless reader chrome.
 
 use bento::hotkey::toggle_window_visibility;
+use bento::keymap::{actions as keymap_actions, bind_desktop_keymap};
 use bento::shell::{
     about_icon_button, autostart_tray_item, bind_close_handler, close_behavior_submenu,
     remember_window_placement, restore_and_focus_window, title_bar_brand_clickable,
-    title_bar_right_with_theme, title_bar_shell,
+    title_bar_right_with_theme, title_bar_shell, toggle_window_fullscreen,
 };
 use bento::updater::UpdateStatus;
-use nsh_base::{button as base_button, theme};
+use nsh_base::theme;
 use nsh_core::element::desktop::{quit, set_tray, tray, MenuItem, WindowRef};
-use nsh_core::keymap::When;
 use nsh_core::prelude::*;
 
 use crate::i18n;
 use crate::store::{self, Route};
 use crate::ui::{
-    color, focus_ring, icon_action_spinning_with_tip, icons, radius, sidebar_nav_item_reactive,
-    status_badge, t, IconKind, ValueTone, MOTION_FAST_MS,
+    color, icon_action_spinning_with_tip, icons, locale_pill_button, sidebar_nav_item_reactive,
+    status_badge, t, IconKind, ValueTone,
 };
 
 use super::{mobile, workspace};
 
-pub(super) fn install_desktop_hooks(win: WindowRef, close_confirm_open: Signal<bool>) {
+pub(super) fn install_desktop_hooks(
+    win: WindowRef,
+    close_confirm_open: Signal<bool>,
+    any_modal_open: impl Fn() -> bool + Copy + 'static,
+) {
     remember_window_placement(win.clone(), 900.0, 600.0);
 
     // Window close-button interception honoring persisted CloseBehavior.
@@ -77,35 +81,64 @@ pub(super) fn install_desktop_hooks(win: WindowRef, close_confirm_open: Signal<b
 
     // Switch to frameless window chrome while in Reader so OS caption buttons
     // do not remain visible over the comic page when the reader HUD is hidden.
-    mochi::hud::bind_frameless_reader_chrome(win, || store::route().is_reader());
+    mochi::hud::bind_frameless_reader_chrome(win.clone(), || store::route().is_reader());
 
-    // Desktop-only non-reader global shortcuts (auto-cleaned when entering Reader).
-    effect(move || {
-        if store::route().is_reader() {
-            return;
-        }
-        on_key_with(
-            "mod+,",
-            KeyOptions {
-                when: When::Always,
-                ..Default::default()
+    // Scoped Desktop Keymap (`mango.keymap.v1`, `When::Auto` IME safety, NO `F11`).
+    let win_keymap = win;
+    bind_desktop_keymap(
+        store::desktop_keymap(),
+        || {
+            if store::route().is_reader() {
+                vec!["reader".to_owned()]
+            } else {
+                vec!["main".to_owned()]
+            }
+        },
+        any_modal_open,
+        move |action_id| match action_id {
+            keymap_actions::APP_SETTINGS => {
+                if !store::route().is_reader() {
+                    let _ = store::dismiss_top_overlay();
+                    store::navigate(Route::Settings);
+                }
+            }
+            keymap_actions::SEARCH_FOCUS => {
+                if !store::route().is_reader() {
+                    store::request_search_focus();
+                }
+            }
+            keymap_actions::APP_REFRESH => {
+                if !store::route().is_reader() {
+                    store::scan_library();
+                }
+            }
+            keymap_actions::NAVIGATION_BACK => match store::route() {
+                Route::Reader { .. } | Route::NovelReader { .. } => store::go_back_from_reader(),
+                Route::Detail(_) => store::go_back_from_detail(),
+                Route::Favorites | Route::Settings => store::navigate(Route::Library),
+                Route::Library => {}
             },
-            |_| {
-                let _ = store::dismiss_top_overlay();
-                store::navigate(Route::Settings);
-            },
-        );
-        on_key_with(
-            "mod+r",
-            KeyOptions {
-                when: When::NotEditing,
-                ..Default::default()
-            },
-            |_| {
-                store::scan_library();
-            },
-        );
-    });
+            keymap_actions::WINDOW_FULLSCREEN => {
+                toggle_window_fullscreen(&win_keymap);
+            }
+            keymap_actions::READER_NEXT_PAGE => {
+                if matches!(store::route(), Route::Reader { .. }) {
+                    store::reader_next_page();
+                }
+            }
+            keymap_actions::READER_PREVIOUS_PAGE => {
+                if matches!(store::route(), Route::Reader { .. }) {
+                    store::reader_prev_page();
+                }
+            }
+            keymap_actions::READER_TOGGLE_HUD => {
+                if store::route().is_reader() {
+                    store::toggle_reader_hud();
+                }
+            }
+            _ => {}
+        },
+    );
 }
 
 fn title_bar() -> impl IntoElement {
@@ -148,7 +181,10 @@ fn title_bar() -> impl IntoElement {
             IconKind::Secondary,
             icons::REFRESH,
             move || SharedString::from(t("LibraryRefresh")),
-            move || SharedString::from(format!("{} (Ctrl+R)", t("LibraryRefresh"))),
+            move || match store::desktop_keymap_label(keymap_actions::APP_REFRESH) {
+                Some(sc) => SharedString::from(format!("{} ({sc})", t("LibraryRefresh"))),
+                None => SharedString::from(t("LibraryRefresh")),
+            },
             store::is_scanning,
             store::is_scanning,
             store::scan_library,
@@ -168,7 +204,6 @@ fn title_bar() -> impl IntoElement {
 }
 
 fn sidebar() -> impl IntoElement {
-    let reduced = reduce_motion();
     view()
         .w(px(200.0))
         .flex_shrink_0()
@@ -204,47 +239,11 @@ fn sidebar() -> impl IntoElement {
                     || store::navigate(Route::Settings),
                 )),
         )
-        .child(
-            base_button()
-                .on_press(store::toggle_locale)
-                .accessibility_label(move || SharedString::from(t("SettingsLang")))
-                .w_full()
-                .h(px(34.0))
-                .px(px(10.0))
-                .flex_row()
-                .items_center()
-                .justify_between()
-                .gap_2()
-                .rounded(radius)
-                .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().card)
-                .hover(|s| s.bg(move || theme().accent))
-                .when(!reduced, |b| b.active(|s| s.scale(0.98)))
-                .transition_transform()
-                .duration(MOTION_FAST_MS)
-                .focus_visible(focus_ring)
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .child(icons::svg_icon(icons::GLOBE, 14.0, move || {
-                            theme().muted_foreground
-                        }))
-                        .child(
-                            text(move || t("SettingsLang"))
-                                .text_xs()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || theme().foreground),
-                        ),
-                )
-                .child(
-                    text(move || i18n::locale_label(store::locale()))
-                        .text_xs()
-                        .text_color(move || theme().muted_foreground),
-                ),
-        )
+        .child(locale_pill_button(
+            move || SharedString::from(t("SettingsLang")),
+            move || SharedString::from(i18n::locale_label(store::locale())),
+            store::toggle_locale,
+        ))
 }
 
 pub(super) fn expanded_shell(is_mobile: bool, mobile_search_open: Signal<bool>) -> impl IntoElement {

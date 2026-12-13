@@ -30,6 +30,14 @@ pub fn screen() -> impl IntoElement {
     let mobile_search_open = signal(false);
     let close_confirm_open = signal(false);
 
+    let any_modal_open = move || {
+        close_confirm_open.get()
+            || store::about_open()
+            || store::quick_edit_open()
+            || store::cover_picker_open()
+            || store::active_action_sheet().is_some()
+    };
+
     store::notices().install_auto_dismiss();
 
     if is_mobile {
@@ -41,10 +49,10 @@ pub fn screen() -> impl IntoElement {
             store::handle_mobile_back()
         });
     } else {
-        desktop::install_desktop_hooks(win.clone(), close_confirm_open);
+        desktop::install_desktop_hooks(win.clone(), close_confirm_open, any_modal_open);
     }
 
-    // Non-reader Escape shortcut (auto-cleaned when entering Reader/NovelReader).
+    // Non-reader Escape shortcut (recording isolation first, auto-cleaned when entering Reader/NovelReader).
     effect(move || {
         if store::route().is_reader() {
             return;
@@ -56,6 +64,10 @@ pub fn screen() -> impl IntoElement {
                 ..Default::default()
             },
             move |_| {
+                if store::is_keymap_recording() {
+                    store::set_keymap_recording(false);
+                    return;
+                }
                 if close_confirm_open.get_untracked() {
                     close_confirm_open.set(false);
                     return;
@@ -77,14 +89,6 @@ pub fn screen() -> impl IntoElement {
             },
         );
     });
-
-    let any_modal_open = move || {
-        close_confirm_open.get()
-            || store::about_open()
-            || store::quick_edit_open()
-            || store::cover_picker_open()
-            || store::active_action_sheet().is_some()
-    };
     let is_reader = move || store::route().is_reader();
     let is_novel_reader = move || matches!(store::route(), Route::NovelReader { .. });
     let win_reader = win.clone();
@@ -125,7 +129,7 @@ pub fn screen() -> impl IntoElement {
                         }
                     })
                     .child(
-                        nsh_core::element::screen()
+                        nsh_base::nav_page()
                             .hidden()
                             .status_bar(
                                 StatusBarSetting::default()

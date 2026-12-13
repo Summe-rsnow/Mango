@@ -10,6 +10,7 @@ use mochi::image_cache::{
     cached_image_from_bytes, clean_canonical_path, dimensions_from_file, ImageLruCache,
 };
 pub use mochi::image_cache::{mime_from_bytes, to_data_url, MAX_IMAGE_SIZE};
+pub use mochi::ImageCacheStats;
 use nsh_core::element::ImageSrc;
 use nsh_core::geometry::{px, size};
 use parking_lot::Mutex;
@@ -18,9 +19,15 @@ use crate::scanner::archive;
 
 const CACHE_MAX_ENTRIES: usize = 96;
 const CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
+const CACHE_MAX_DECODED_BYTES: usize = 256 * 1024 * 1024;
 
-static ARCHIVE_CACHE: LazyLock<Mutex<ImageLruCache>> =
-    LazyLock::new(|| Mutex::new(ImageLruCache::new(CACHE_MAX_ENTRIES, CACHE_MAX_BYTES)));
+static ARCHIVE_CACHE: LazyLock<Mutex<ImageLruCache>> = LazyLock::new(|| {
+    Mutex::new(ImageLruCache::with_decoded_budget(
+        CACHE_MAX_ENTRIES,
+        CACHE_MAX_BYTES,
+        CACHE_MAX_DECODED_BYTES,
+    ))
+});
 
 /// Resolves a comic page or cover path (`disk_path` or `archive_path::inner_path`) into an NSH [`ImageSrc`]
 /// populated with natural dimensions for layout sizing.
@@ -104,6 +111,16 @@ pub fn read_image_bytes(path: &str) -> Result<Vec<u8>, String> {
 /// Clears the bounded archive data-URI LRU cache.
 pub fn clear_cache() {
     ARCHIVE_CACHE.lock().clear();
+}
+
+/// Trims the archive image cache down to one-third of its current footprint on backgrounding.
+pub fn trim_on_background() {
+    ARCHIVE_CACHE.lock().trim_fraction(1, 3);
+}
+
+/// Returns a snapshot of current archive cache entries, encoded bytes, and estimated decoded RGBA bytes.
+pub fn cache_stats() -> ImageCacheStats {
+    ARCHIVE_CACHE.lock().stats()
 }
 
 /// Returns the number of cached archive image data URIs.

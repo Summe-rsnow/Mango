@@ -1,5 +1,7 @@
 //! Novel reader session state, chapter switching, typography settings, and async loading.
 
+use std::sync::atomic::Ordering;
+
 use nsh_core::prelude::*;
 
 use crate::db::models::ChapterSummary;
@@ -8,7 +10,7 @@ use crate::novel::{NovelBlock, NovelColumns, NovelPageMode, NovelThemePreset};
 use crate::scanner;
 
 use super::reader::{reader_flush_progress, schedule_debounced_progress_save};
-use super::state::{request_image, *};
+use super::state::{request_reader_image, *};
 use super::navigate;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +75,9 @@ pub fn open_novel_reader(series_path: String, chapter_path: String) {
     ) {
         reader_flush_progress();
     }
+    CHAPTER_GATE.advance();
+    READER_VISIBLE_PATHS.lock().clear();
+    READER_PREFETCH_PAUSED.store(false, Ordering::Release);
     batch(|| {
         reader_series_sig().set(ReaderSeriesState(series_path.clone()));
         reader_chapter_sig().set(ReaderChapterState(chapter_path.clone()));
@@ -97,6 +102,8 @@ fn switch_novel_chapter_at(chapter_path: String, initial_offset: usize) {
         return;
     }
     reader_flush_progress();
+    CHAPTER_GATE.advance();
+    READER_VISIBLE_PATHS.lock().clear();
     batch(|| {
         reader_chapter_sig().set(ReaderChapterState(chapter_path.clone()));
         novel_char_offset_sig().set(NovelCharOffsetState(initial_offset));
@@ -226,7 +233,7 @@ fn load_novel_chapter_async(
             Ok(blocks) => {
                 for b in &blocks {
                     if let NovelBlock::Illustration { src, .. } = b {
-                        request_image(src);
+                        request_reader_image(src);
                     }
                 }
                 batch(|| {

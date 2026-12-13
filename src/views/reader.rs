@@ -15,7 +15,7 @@ pub fn reader_screen(win: WindowRef) -> impl IntoElement {
         loading: Rc::new(store::reader_loading),
         images: Rc::new(store::reader_images),
         image_src: Rc::new(store::reader_image_src),
-        request_image: Rc::new(store::request_image),
+        request_image: Rc::new(store::request_reader_image),
         page: Rc::new(store::reader_page),
         set_page: Rc::new(store::reader_set_page),
         prev_page: Rc::new(store::reader_prev_page),
@@ -60,5 +60,5 @@ pub fn reader_screen(win: WindowRef) -> impl IntoElement {
         set_scroll_gap: Rc::new(store::set_manga_scroll_gap),
         save_image: Some(Rc::new(store::save_reader_page_image)),
     };
-    mochi::manga_reader_screen(win, host)
+    mochi::manga_reader_screen_with_hooks(win, host, store::reader_image_hooks())
 }

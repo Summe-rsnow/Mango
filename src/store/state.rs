@@ -2,11 +2,13 @@
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
 use bento::ui::ActionSheetItem;
 use bento::updater::UpdateStatus;
+use mochi::ChapterRequestGate;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use parking_lot::Mutex;
@@ -209,8 +211,88 @@ impl PartialEq for MobileActionSheetPayload {
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct MobileActionSheetState(pub(super) Option<MobileActionSheetPayload>);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DetailTransitionKind {
+    #[default]
+    Instant,
+    Navigation,
+    SharedElement,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum DetailTransitionFallback {
+    #[default]
+    None,
+    ReducedMotion,
+    SourceOffscreen,
+    DuplicateId,
+    ImageFailed,
+    NonGridTrigger,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DetailTrigger {
+    GridCard { is_favorites: bool, index: usize },
+    NonGrid,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct DetailTransitionTelemetry {
+    pub kind: DetailTransitionKind,
+    pub fallback: DetailTransitionFallback,
+    pub back_kind: DetailTransitionKind,
+    pub back_fallback: DetailTransitionFallback,
+    pub shared_key: Option<String>,
+    pub scope: String,
+    pub series_path: String,
+    pub in_flight: bool,
+    pub suppress_return_shared: bool,
+    pub generation: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct GridViewportMetrics {
+    pub scroll_y: f32,
+    pub viewport_h: f32,
+    pub cols: usize,
+    pub card_h: f32,
+    pub gap: f32,
+    pub banner_offset: f32,
+}
+
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DetailTransitionState(pub(super) DetailTransitionTelemetry);
+
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct LibraryGridMetricsState(pub(super) GridViewportMetrics);
+
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct FavoritesGridMetricsState(pub(super) GridViewportMetrics);
+
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct FailedImagesVersionState(pub(super) u64);
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct SearchFocusSeqState(pub(super) u64);
+
 pub(super) static IN_FLIGHT_IMAGES: LazyLock<Mutex<HashSet<String>>> =
     LazyLock::new(|| Mutex::new(HashSet::new()));
+pub(super) static FAILED_IMAGES: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+pub(super) static LAST_DETAIL_TELEMETRY: LazyLock<Mutex<DetailTransitionTelemetry>> =
+    LazyLock::new(|| Mutex::new(DetailTransitionTelemetry::default()));
+pub(super) static CHAPTER_GATE: LazyLock<ChapterRequestGate> =
+    LazyLock::new(ChapterRequestGate::new);
+pub(super) static READER_PREFETCH_PAUSED: AtomicBool = AtomicBool::new(false);
+pub(super) static READER_VISIBLE_PATHS: LazyLock<Mutex<HashSet<String>>> =
+    LazyLock::new(|| Mutex::new(HashSet::new()));
+pub(super) static HOOK_CHAPTER_CHANGES: AtomicU64 = AtomicU64::new(0);
+pub(super) static HOOK_STALE_CANCELS: AtomicU64 = AtomicU64::new(0);
+pub(super) static HOOK_PRIORITIZE_CALLS: AtomicU64 = AtomicU64::new(0);
+pub(super) static HOOK_PREFETCH_PAUSE_EVENTS: AtomicU64 = AtomicU64::new(0);
+pub(super) static HOOK_BACKGROUND_TRIMS: AtomicU64 = AtomicU64::new(0);
+pub(super) static HOOK_LAST_PRIORITIZED: LazyLock<Mutex<Vec<usize>>> =
+    LazyLock::new(|| Mutex::new(Vec::new()));
 
 // ── Private signal accessors (strictly pub(super)) ──────────────────────────
 
@@ -348,6 +430,21 @@ pub(super) fn mobile_bottom_bar_visible_sig() -> Signal<MobileBottomBarVisibleSt
 }
 pub(super) fn mobile_action_sheet_sig() -> Signal<MobileActionSheetState> {
     global::<MobileActionSheetState>()
+}
+pub(super) fn failed_images_ver_sig() -> Signal<FailedImagesVersionState> {
+    global::<FailedImagesVersionState>()
+}
+pub(super) fn search_focus_seq_sig() -> Signal<SearchFocusSeqState> {
+    global::<SearchFocusSeqState>()
+}
+pub(super) fn detail_transition_sig() -> Signal<DetailTransitionState> {
+    global::<DetailTransitionState>()
+}
+pub(super) fn library_grid_metrics_sig() -> Signal<LibraryGridMetricsState> {
+    global::<LibraryGridMetricsState>()
+}
+pub(super) fn favorites_grid_metrics_sig() -> Signal<FavoritesGridMetricsState> {
+    global::<FavoritesGridMetricsState>()
 }
 
 // ── Internal helpers ────────────────────────────────────────────────────────
@@ -511,6 +608,34 @@ pub(super) fn update_settings_and_persist(f: impl FnOnce(&mut AppSettings)) {
     persist_settings(&next);
 }
 
+/// Marks `path` as failed to decode/load so shared-element transitions fall back cleanly to `N`.
+pub fn mark_image_failed(path: &str) {
+    if path.trim().is_empty() {
+        return;
+    }
+    let inserted = FAILED_IMAGES.lock().insert(path.to_owned());
+    if inserted {
+        failed_images_ver_sig().update(|v| v.0 = v.0.wrapping_add(1));
+    }
+}
+
+/// Clears a previous load failure marker for `path`.
+pub fn clear_image_failed(path: &str) {
+    if path.trim().is_empty() {
+        return;
+    }
+    let removed = FAILED_IMAGES.lock().remove(path);
+    if removed {
+        failed_images_ver_sig().update(|v| v.0 = v.0.wrapping_add(1));
+    }
+}
+
+/// Reactively returns `true` when `path` failed to load.
+pub fn is_image_failed(path: &str) -> bool {
+    let _ = failed_images_ver_sig().get();
+    FAILED_IMAGES.lock().contains(path)
+}
+
 /// Tracked lookup for any resolved cover, thumbnail, or reader page [`ImageSrc`].
 pub fn image_src_for(path: &str) -> Option<ImageSrc> {
     image_cache_sig().with(|m| m.0.get(path).cloned())
@@ -518,10 +643,30 @@ pub fn image_src_for(path: &str) -> Option<ImageSrc> {
 
 /// Requests asynchronous resolution of `path` into [`image_src_for`] if not already cached or in flight.
 pub fn request_image(path: &str) {
+    request_image_internal(path, None);
+}
+
+/// Requests asynchronous resolution of a reader page/illustration image gated by [`CHAPTER_GATE`].
+pub fn request_reader_image(path: &str) {
+    let is_visible = READER_VISIBLE_PATHS.lock().contains(path);
+    if READER_PREFETCH_PAUSED.load(Ordering::Acquire) && !is_visible {
+        return;
+    }
+    let token = CHAPTER_GATE.current();
+    request_image_internal(path, Some(token));
+}
+
+fn request_image_internal(path: &str, chapter_token: Option<u64>) {
     if path.trim().is_empty() {
         return;
     }
     if image_cache_sig().with_untracked(|m| m.0.contains_key(path)) {
+        return;
+    }
+    if let Some(tok) = chapter_token
+        && !CHAPTER_GATE.is_current(tok)
+    {
+        HOOK_STALE_CANCELS.fetch_add(1, Ordering::Relaxed);
         return;
     }
     {
@@ -533,15 +678,42 @@ pub fn request_image(path: &str) {
     let key = path.to_owned();
     spawn_root(async move {
         let _guard = InFlightGuard(key.clone());
+        if let Some(tok) = chapter_token
+            && !CHAPTER_GATE.is_current(tok)
+        {
+            HOOK_STALE_CANCELS.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
         let key_bg = key.clone();
-        let res = blocking(move || crate::image_loader::load_image_src(&key_bg)).await;
-        if let Ok(Ok(src)) = res {
-            image_cache_sig().update(|cache| {
-                if cache.0.len() > 512 {
-                    cache.0.clear();
-                }
-                cache.0.insert(key, src);
-            });
+        let res = blocking(move || {
+            if let Some(tok) = chapter_token
+                && !CHAPTER_GATE.is_current(tok)
+            {
+                return Err("cancelled by chapter gate".to_owned());
+            }
+            crate::image_loader::load_image_src(&key_bg)
+        })
+        .await;
+        if let Some(tok) = chapter_token
+            && !CHAPTER_GATE.is_current(tok)
+        {
+            HOOK_STALE_CANCELS.fetch_add(1, Ordering::Relaxed);
+            return;
+        }
+        match res {
+            Ok(Ok(src)) => {
+                clear_image_failed(&key);
+                image_cache_sig().update(|cache| {
+                    if cache.0.len() > 512 {
+                        cache.0.clear();
+                    }
+                    cache.0.insert(key, src);
+                });
+            }
+            Ok(Err(_)) if chapter_token.is_none() => {
+                mark_image_failed(&key);
+            }
+            _ => {}
         }
     });
 }

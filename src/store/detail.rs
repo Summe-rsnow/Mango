@@ -1,5 +1,9 @@
-//! Series detail, Quick Edit modal, and Cover Picker modal state & commands.
+//! Series detail, Quick Edit modal, Cover Picker modal, and §06 Shared Element (`X`) state.
 
+use std::sync::Arc;
+use std::time::Duration;
+
+use bento::motion::is_reduced_motion;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
@@ -8,8 +12,374 @@ use crate::db::operations;
 use crate::i18n;
 use crate::scanner;
 
+use super::library::filtered_series;
 use super::notices;
-use super::state::{image_src_for, request_image, *};
+use super::state::{image_src_for, is_image_failed, request_image, *};
+
+pub fn collection_scope_name(is_favorites: bool) -> &'static str {
+    if is_favorites {
+        "favorites"
+    } else {
+        "library"
+    }
+}
+
+pub fn shared_cover_key(scope: &str, series_path: &str) -> String {
+    format!("mango:cover:{scope}:{series_path}")
+}
+
+pub fn set_grid_viewport_metrics(
+    is_favorites: bool,
+    scroll_y: f32,
+    viewport_h: f32,
+    cols: usize,
+    card_h: f32,
+    gap: f32,
+    banner_offset: f32,
+) {
+    let next = GridViewportMetrics {
+        scroll_y: scroll_y.max(0.0),
+        viewport_h: viewport_h.max(0.0),
+        cols: cols.max(1),
+        card_h: card_h.max(1.0),
+        gap: gap.max(0.0),
+        banner_offset: banner_offset.max(0.0),
+    };
+    if is_favorites {
+        favorites_grid_metrics_sig().set(FavoritesGridMetricsState(next));
+    } else {
+        library_grid_metrics_sig().set(LibraryGridMetricsState(next));
+    }
+}
+
+pub fn is_grid_card_visible(is_favorites: bool, index: usize) -> bool {
+    let m = if is_favorites {
+        favorites_grid_metrics_sig().get_untracked().0
+    } else {
+        library_grid_metrics_sig().get_untracked().0
+    };
+    if m.viewport_h <= 1.0 {
+        return m.scroll_y <= 1.0;
+    }
+    let cols = m.cols.max(1);
+    let row = index / cols;
+    let item_top = m.banner_offset + (row as f32) * (m.card_h + m.gap);
+    let item_bottom = item_top + m.card_h;
+    item_bottom > m.scroll_y + 4.0 && item_top < m.scroll_y + m.viewport_h - 4.0
+}
+
+pub(super) fn plan_and_begin_detail_transition(
+    series_path: &str,
+    cover_path: Option<&str>,
+    trigger: DetailTrigger,
+) {
+    let prev_gen = detail_transition_sig().with_untracked(|s| s.0.generation);
+    let next_gen = prev_gen.wrapping_add(1);
+
+    let (kind, fallback, shared_key, scope, in_flight) = match trigger {
+        DetailTrigger::NonGrid => {
+            if is_reduced_motion() {
+                (
+                    DetailTransitionKind::Instant,
+                    DetailTransitionFallback::ReducedMotion,
+                    None,
+                    String::new(),
+                    false,
+                )
+            } else {
+                (
+                    DetailTransitionKind::Navigation,
+                    DetailTransitionFallback::NonGridTrigger,
+                    None,
+                    String::new(),
+                    false,
+                )
+            }
+        }
+        DetailTrigger::GridCard { is_favorites, index } => {
+            let scope_str = collection_scope_name(is_favorites).to_owned();
+            let list = untracked(|| filtered_series(is_favorites));
+            let dup_count = list.iter().filter(|s| s.path == series_path).count();
+            let cover_ok = cover_path
+                .filter(|p| !p.trim().is_empty())
+                .is_some_and(|p| !FAILED_IMAGES.lock().contains(p));
+            let visible = is_grid_card_visible(is_favorites, index);
+
+            if is_reduced_motion() {
+                (
+                    DetailTransitionKind::Instant,
+                    DetailTransitionFallback::ReducedMotion,
+                    None,
+                    scope_str,
+                    false,
+                )
+            } else if dup_count > 1 {
+                (
+                    DetailTransitionKind::Navigation,
+                    DetailTransitionFallback::DuplicateId,
+                    None,
+                    scope_str,
+                    false,
+                )
+            } else if !cover_ok {
+                (
+                    DetailTransitionKind::Navigation,
+                    DetailTransitionFallback::ImageFailed,
+                    None,
+                    scope_str,
+                    false,
+                )
+            } else if !visible {
+                (
+                    DetailTransitionKind::Navigation,
+                    DetailTransitionFallback::SourceOffscreen,
+                    None,
+                    scope_str,
+                    false,
+                )
+            } else {
+                (
+                    DetailTransitionKind::SharedElement,
+                    DetailTransitionFallback::None,
+                    Some(shared_cover_key(&scope_str, series_path)),
+                    scope_str,
+                    true,
+                )
+            }
+        }
+    };
+
+    let next_telemetry = DetailTransitionTelemetry {
+        kind,
+        fallback,
+        back_kind: DetailTransitionKind::Instant,
+        back_fallback: DetailTransitionFallback::None,
+        shared_key,
+        scope,
+        series_path: series_path.to_owned(),
+        in_flight,
+        suppress_return_shared: false,
+        generation: next_gen,
+    };
+    *LAST_DETAIL_TELEMETRY.lock() = next_telemetry.clone();
+    detail_transition_sig().set(DetailTransitionState(next_telemetry));
+
+    if in_flight {
+        set_timeout_root(Duration::from_millis(310), move || {
+            {
+                let mut guard = LAST_DETAIL_TELEMETRY.lock();
+                if guard.generation == next_gen {
+                    guard.in_flight = false;
+                }
+            }
+            detail_transition_sig().update(|s| {
+                if s.0.generation == next_gen {
+                    s.0.in_flight = false;
+                }
+            });
+        });
+    }
+}
+
+pub(super) fn plan_back_from_detail_transition(target_is_favorites: bool) {
+    let cur = detail_transition_sig().with_untracked(|s| s.0.clone());
+    let next_gen = cur.generation.wrapping_add(1);
+    let detail_now = detail_sig().with_untracked(|d| d.0.clone());
+    let target_scope = collection_scope_name(target_is_favorites);
+
+    if is_reduced_motion() {
+        let next_telemetry = DetailTransitionTelemetry {
+            kind: cur.kind,
+            fallback: cur.fallback,
+            back_kind: DetailTransitionKind::Instant,
+            back_fallback: DetailTransitionFallback::ReducedMotion,
+            shared_key: None,
+            scope: target_scope.to_owned(),
+            series_path: cur.series_path,
+            in_flight: false,
+            suppress_return_shared: true,
+            generation: next_gen,
+        };
+        *LAST_DETAIL_TELEMETRY.lock() = next_telemetry.clone();
+        detail_transition_sig().set(DetailTransitionState(next_telemetry));
+        return;
+    }
+
+    if cur.in_flight && cur.kind == DetailTransitionKind::SharedElement {
+        let next_telemetry = DetailTransitionTelemetry {
+            kind: cur.kind,
+            fallback: cur.fallback,
+            back_kind: DetailTransitionKind::Navigation,
+            back_fallback: DetailTransitionFallback::Interrupted,
+            shared_key: None,
+            scope: target_scope.to_owned(),
+            series_path: cur.series_path,
+            in_flight: false,
+            suppress_return_shared: true,
+            generation: next_gen,
+        };
+        *LAST_DETAIL_TELEMETRY.lock() = next_telemetry.clone();
+        detail_transition_sig().set(DetailTransitionState(next_telemetry));
+        return;
+    }
+
+    let Some(detail_rec) = detail_now else {
+        let next_telemetry = DetailTransitionTelemetry {
+            kind: cur.kind,
+            fallback: cur.fallback,
+            back_kind: DetailTransitionKind::Navigation,
+            back_fallback: DetailTransitionFallback::SourceOffscreen,
+            shared_key: None,
+            scope: target_scope.to_owned(),
+            series_path: cur.series_path,
+            in_flight: false,
+            suppress_return_shared: true,
+            generation: next_gen,
+        };
+        *LAST_DETAIL_TELEMETRY.lock() = next_telemetry.clone();
+        detail_transition_sig().set(DetailTransitionState(next_telemetry));
+        return;
+    };
+
+    let list = untracked(|| filtered_series(target_is_favorites));
+    let matches: Vec<usize> = list
+        .iter()
+        .enumerate()
+        .filter(|(_, s)| s.path == detail_rec.path)
+        .map(|(idx, _)| idx)
+        .collect();
+    let cover_ok = detail_rec
+        .cover_path
+        .as_deref()
+        .filter(|p| !p.trim().is_empty())
+        .is_some_and(|p| !FAILED_IMAGES.lock().contains(p));
+
+    let (back_kind, back_fallback, shared_key, suppress) = if cur.kind
+        != DetailTransitionKind::SharedElement
+        || cur.scope != target_scope
+    {
+        (
+            DetailTransitionKind::Navigation,
+            if cur.fallback == DetailTransitionFallback::None {
+                DetailTransitionFallback::NonGridTrigger
+            } else {
+                cur.fallback
+            },
+            None,
+            true,
+        )
+    } else if matches.len() > 1 {
+        (
+            DetailTransitionKind::Navigation,
+            DetailTransitionFallback::DuplicateId,
+            None,
+            true,
+        )
+    } else if !cover_ok {
+        (
+            DetailTransitionKind::Navigation,
+            DetailTransitionFallback::ImageFailed,
+            None,
+            true,
+        )
+    } else if matches
+        .first()
+        .is_none_or(|&idx| !is_grid_card_visible(target_is_favorites, idx))
+    {
+        (
+            DetailTransitionKind::Navigation,
+            DetailTransitionFallback::SourceOffscreen,
+            None,
+            true,
+        )
+    } else {
+        (
+            DetailTransitionKind::SharedElement,
+            DetailTransitionFallback::None,
+            Some(shared_cover_key(target_scope, &detail_rec.path)),
+            false,
+        )
+    };
+
+    let next_telemetry = DetailTransitionTelemetry {
+        kind: cur.kind,
+        fallback: cur.fallback,
+        back_kind,
+        back_fallback,
+        shared_key,
+        scope: target_scope.to_owned(),
+        series_path: detail_rec.path,
+        in_flight: false,
+        suppress_return_shared: suppress,
+        generation: next_gen,
+    };
+    *LAST_DETAIL_TELEMETRY.lock() = next_telemetry.clone();
+    detail_transition_sig().set(DetailTransitionState(next_telemetry));
+}
+
+/// Returns `true` while the grid card cover for `(scope, series_path)` is lifted into Detail.
+pub fn is_shared_cover_lifted(scope: &str, series_path: &str) -> bool {
+    if !matches!(route_sig().get().0, Route::Detail(_)) {
+        return false;
+    }
+    detail_transition_sig().with(|s| {
+        s.0.kind == DetailTransitionKind::SharedElement
+            && s.0.scope == scope
+            && s.0.series_path == series_path
+            && s.0.shared_key.is_some()
+    })
+}
+
+/// Computes the scoped `View::shared_element` key for a collection card cover,
+/// automatically returning `None` under `is_reduced_motion()`, duplicate IDs,
+/// failed cover loads, or mid-flight back-interrupt suppression.
+pub fn card_shared_element_key(
+    is_favorites: bool,
+    series_path: &str,
+    cover_path: Option<&str>,
+    duplicate_count: usize,
+) -> Option<Arc<str>> {
+    if is_reduced_motion() || duplicate_count > 1 || series_path.is_empty() {
+        return None;
+    }
+    let cover = cover_path.filter(|p| !p.trim().is_empty())?;
+    if is_image_failed(cover) {
+        return None;
+    }
+    let scope = collection_scope_name(is_favorites);
+    let suppressed = detail_transition_sig().with(|s| {
+        s.0.suppress_return_shared && s.0.scope == scope && s.0.series_path == series_path
+    });
+    if suppressed {
+        return None;
+    }
+    Some(Arc::from(shared_cover_key(scope, series_path)))
+}
+
+/// Computes the `View::shared_element` key for the Detail hero cover.
+pub fn detail_shared_element_key() -> Option<Arc<str>> {
+    if is_reduced_motion() {
+        return None;
+    }
+    detail_transition_sig().with(|s| {
+        if s.0.kind == DetailTransitionKind::SharedElement {
+            s.0.shared_key.as_deref().map(Arc::from)
+        } else {
+            None
+        }
+    })
+}
+
+pub fn detail_transition_kind() -> DetailTransitionKind {
+    if is_reduced_motion() {
+        return DetailTransitionKind::Instant;
+    }
+    detail_transition_sig().with(|s| s.0.kind)
+}
+
+pub fn detail_transition_telemetry() -> DetailTransitionTelemetry {
+    LAST_DETAIL_TELEMETRY.lock().clone()
+}
 
 pub fn detail() -> Option<SeriesDetail> {
     detail_sig().get().0

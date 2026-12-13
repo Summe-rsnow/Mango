@@ -1,12 +1,16 @@
 //! Async image cache, comic reader session state, pagination, progress flush, and page export.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use mochi::image_cache::{
     save_page_bytes_dialog, save_page_bytes_to_dirs, suggested_page_filename, SavePageError,
     SavePageOutcome,
 };
+use mochi::ReaderImageHooks;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
@@ -117,6 +121,9 @@ pub fn open_reader(series_path: String, chapter_path: String) {
     ) {
         reader_flush_progress();
     }
+    CHAPTER_GATE.advance();
+    READER_VISIBLE_PATHS.lock().clear();
+    READER_PREFETCH_PAUSED.store(false, Ordering::Release);
     batch(|| {
         reader_series_sig().set(ReaderSeriesState(series_path.clone()));
         reader_chapter_sig().set(ReaderChapterState(chapter_path.clone()));
@@ -234,8 +241,17 @@ fn preload_reader_window(start_page: usize) {
     let is_double = reader_is_double_untracked();
     let start = start_page.saturating_sub(2);
     let end = (start_page + if is_double { 6 } else { 5 }).min(images.len());
+    {
+        let mut vis = READER_VISIBLE_PATHS.lock();
+        if let Some(p) = images.get(start_page) {
+            vis.insert(p.clone());
+        }
+        if is_double && let Some(p) = images.get(start_page + 1) {
+            vis.insert(p.clone());
+        }
+    }
     for img in images.iter().take(end).skip(start) {
-        request_image(img);
+        request_reader_image(img);
     }
 }
 
@@ -570,6 +586,8 @@ pub fn reader_next_page() {
 
 fn go_to_chapter_at(index: usize, ch: ChapterSummary, start_pos: ChapterStartPos) {
     reader_flush_progress();
+    CHAPTER_GATE.advance();
+    READER_VISIBLE_PATHS.lock().clear();
     let series_path = reader_series_sig().get_untracked().0;
     batch(|| {
         reader_cp_sig().set(ReaderChapterPickerState(false));
@@ -740,4 +758,83 @@ pub fn save_reader_page_image(page_idx: usize) {
             }
         }
     });
+}
+
+/// Snapshot of §06 [`ReaderImageHooks`] activity for diagnostics and tests.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ReaderHookStats {
+    pub chapter_change_count: u64,
+    pub chapter_gate_epoch: u64,
+    pub stale_cancels: u64,
+    pub prioritize_calls: u64,
+    pub last_prioritized_indices: Vec<usize>,
+    pub prefetch_paused: bool,
+    pub prefetch_pause_events: u64,
+    pub background_trims: u64,
+}
+
+/// Returns a snapshot of Mango's wired [`ReaderImageHooks`] lifecycle & image-budget state.
+pub fn reader_hook_stats() -> ReaderHookStats {
+    ReaderHookStats {
+        chapter_change_count: HOOK_CHAPTER_CHANGES.load(Ordering::Acquire),
+        chapter_gate_epoch: CHAPTER_GATE.current(),
+        stale_cancels: HOOK_STALE_CANCELS.load(Ordering::Acquire),
+        prioritize_calls: HOOK_PRIORITIZE_CALLS.load(Ordering::Acquire),
+        last_prioritized_indices: HOOK_LAST_PRIORITIZED.lock().clone(),
+        prefetch_paused: READER_PREFETCH_PAUSED.load(Ordering::Acquire),
+        prefetch_pause_events: HOOK_PREFETCH_PAUSE_EVENTS.load(Ordering::Acquire),
+        background_trims: HOOK_BACKGROUND_TRIMS.load(Ordering::Acquire),
+    }
+}
+
+/// Builds Mango's [`mochi::ReaderImageHooks`] connecting chapter-switch cancellation,
+/// visible-first request priority, and `Lifecycle::Background` prefetch pause & cache trim.
+pub fn reader_image_hooks() -> ReaderImageHooks {
+    ReaderImageHooks {
+        on_chapter_change: Some(Rc::new(|_chapter_idx| {
+            CHAPTER_GATE.advance();
+            READER_VISIBLE_PATHS.lock().clear();
+            HOOK_CHAPTER_CHANGES.fetch_add(1, Ordering::AcqRel);
+        })),
+        prioritize_visible: Some(Rc::new(|visible| {
+            HOOK_PRIORITIZE_CALLS.fetch_add(1, Ordering::AcqRel);
+            *HOOK_LAST_PRIORITIZED.lock() = visible.to_vec();
+            let imgs = reader_images_sig().get_untracked().0;
+            let mut vis_paths = READER_VISIBLE_PATHS.lock();
+            vis_paths.clear();
+            for &idx in visible {
+                if let Some(p) = imgs.get(idx) {
+                    vis_paths.insert(p.clone());
+                }
+            }
+            let prioritized: Vec<String> = visible
+                .iter()
+                .filter_map(|&idx| imgs.get(idx).cloned())
+                .collect();
+            drop(vis_paths);
+            for path in prioritized {
+                request_reader_image(&path);
+            }
+        })),
+        on_prefetch_paused: Some(Rc::new(|paused| {
+            let prev = READER_PREFETCH_PAUSED.swap(paused, Ordering::AcqRel);
+            if prev != paused {
+                HOOK_PREFETCH_PAUSE_EVENTS.fetch_add(1, Ordering::AcqRel);
+            }
+        })),
+        on_background_trim: Some(Rc::new(|| {
+            HOOK_BACKGROUND_TRIMS.fetch_add(1, Ordering::AcqRel);
+            crate::image_loader::trim_on_background();
+            let keep_covers: HashSet<String> = all_series_sig()
+                .with_untracked(|s| s.0.iter().filter_map(|x| x.cover_path.clone()).collect());
+            let keep_visible: HashSet<String> = READER_VISIBLE_PATHS.lock().clone();
+            image_cache_sig().update(|cache| {
+                if cache.0.len() > 24 {
+                    cache
+                        .0
+                        .retain(|k, _| keep_covers.contains(k) || keep_visible.contains(k));
+                }
+            });
+        })),
+    }
 }

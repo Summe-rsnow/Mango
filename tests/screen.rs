@@ -33,6 +33,25 @@ static TEST_INIT_LOCK: Mutex<()> = Mutex::new(());
 static PENDING_LAUNCH: Mutex<Option<TestLaunchConfig>> = Mutex::new(None);
 static LAST_BACK_HANDLED: AtomicBool = AtomicBool::new(false);
 
+struct TestApp {
+    app: Headless,
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+impl std::ops::Deref for TestApp {
+    type Target = Headless;
+
+    fn deref(&self) -> &Self::Target {
+        &self.app
+    }
+}
+
+impl std::ops::DerefMut for TestApp {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.app
+    }
+}
+
 #[component]
 fn IsolatedMangoApp() -> impl IntoElement {
     let cfg = PENDING_LAUNCH
@@ -86,6 +105,111 @@ fn IsolatedMangoApp() -> impl IntoElement {
                         LAST_BACK_HANDLED.store(handled, Ordering::SeqCst);
                     }),
             )
+            .child(
+                view()
+                    .test_id("test-fail-alpha-cover")
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(4.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .opacity(0.0)
+                    .on_press(|| {
+                        if let Some(cover) = store::all_series()
+                            .into_iter()
+                            .find(|s| s.name == "Alpha Manga")
+                            .and_then(|s| s.cover_path)
+                        {
+                            store::mark_image_failed(&cover);
+                        }
+                    }),
+            )
+            .child(
+                view()
+                    .test_id("test-clear-alpha-cover")
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(6.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .opacity(0.0)
+                    .on_press(|| {
+                        if let Some(cover) = store::all_series()
+                            .into_iter()
+                            .find(|s| s.name == "Alpha Manga")
+                            .and_then(|s| s.cover_path)
+                        {
+                            store::clear_image_failed(&cover);
+                        }
+                    }),
+            )
+            .child(
+                view()
+                    .test_id("test-inject-dup-beta")
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(8.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .opacity(0.0)
+                    .on_press(|| {
+                        if let Some(beta) = store::all_series()
+                            .into_iter()
+                            .find(|s| s.name == "Beta Archive")
+                        {
+                            store::push_test_series_summary(beta);
+                        }
+                    }),
+            )
+            .child(
+                view()
+                    .test_id("test-open-offscreen-alpha")
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(10.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .opacity(0.0)
+                    .on_press(|| {
+                        if let Some(alpha) = store::all_series()
+                            .into_iter()
+                            .find(|s| s.name == "Alpha Manga")
+                        {
+                            store::set_grid_viewport_metrics(
+                                false, 900.0, 400.0, 4, 284.0, 12.0, 0.0,
+                            );
+                            if !store::is_grid_card_visible(false, 0) {
+                                store::open_series_from_grid(false, alpha.path, 0);
+                            }
+                        }
+                    }),
+            )
+            .child(
+                view()
+                    .test_id("test-sim-reduce-on")
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(12.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .opacity(0.0)
+                    .on_press(|| {
+                        bento::motion::set_simulated_reduce_motion(true);
+                    }),
+            )
+            .child(
+                view()
+                    .test_id("test-sim-reduce-off")
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(14.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .opacity(0.0)
+                    .on_press(|| {
+                        bento::motion::set_simulated_reduce_motion(false);
+                    }),
+            )
     };
     if bento::shell::is_mobile_platform() {
         content().into_element()
@@ -94,8 +218,33 @@ fn IsolatedMangoApp() -> impl IntoElement {
     }
 }
 
-fn start_isolated(db_path: PathBuf, root_dir: Option<String>) -> Result<Headless, String> {
-    start_isolated_with(Os::Windows, Idiom::Desktop, 1040.0, 680.0, db_path, root_dir, "Mango")
+fn start_isolated(db_path: PathBuf, root_dir: Option<String>) -> Result<TestApp, String> {
+    start_isolated_with_clock(
+        Os::Windows,
+        Idiom::Desktop,
+        1040.0,
+        680.0,
+        db_path,
+        root_dir,
+        "Mango",
+        false,
+    )
+}
+
+fn start_isolated_manual_clock(
+    db_path: PathBuf,
+    root_dir: Option<String>,
+) -> Result<TestApp, String> {
+    start_isolated_with_clock(
+        Os::Windows,
+        Idiom::Desktop,
+        1040.0,
+        680.0,
+        db_path,
+        root_dir,
+        "Mango",
+        true,
+    )
 }
 
 fn start_isolated_with(
@@ -106,9 +255,24 @@ fn start_isolated_with(
     db_path: PathBuf,
     root_dir: Option<String>,
     wait_label: &str,
-) -> Result<Headless, String> {
-    let _guard = TEST_INIT_LOCK.lock().map_err(|e| e.to_string())?;
-    *PENDING_LAUNCH.lock().map_err(|e| e.to_string())? = Some(TestLaunchConfig { db_path, root_dir });
+) -> Result<TestApp, String> {
+    start_isolated_with_clock(os, idiom, width, height, db_path, root_dir, wait_label, false)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn start_isolated_with_clock(
+    os: Os,
+    idiom: Idiom,
+    width: f32,
+    height: f32,
+    db_path: PathBuf,
+    root_dir: Option<String>,
+    wait_label: &str,
+    manual_clock: bool,
+) -> Result<TestApp, String> {
+    let guard = TEST_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    *PENDING_LAUNCH.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some(TestLaunchConfig { db_path, root_dir });
     LAST_BACK_HANDLED.store(false, Ordering::SeqCst);
 
     let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json")))
@@ -117,9 +281,12 @@ fn start_isolated_with(
     cfg.viewport = Size::new(Points(width), Points(height));
     cfg.environment.os = os;
     cfg.environment.idiom = idiom;
+    if manual_clock {
+        cfg.clock = nsh_core::time::Clock::manual(std::time::SystemTime::now());
+    }
     let mut app = Headless::start(cfg).map_err(|e| e.to_string())?;
     app.wait_for(wait_label)?;
-    Ok(app)
+    Ok(TestApp { app, _guard: guard })
 }
 
 fn crc32(data: &[u8]) -> u32 {
@@ -1085,8 +1252,7 @@ fn android_action_sheet_detail_and_hardware_back_stack() -> Result<(), String> {
     assert!(!app.screen().shows("打开目录"));
 
     // Back press dismisses Action Sheet first without leaving Library
-    app.press("id:test-mobile-back")?;
-    assert!(LAST_BACK_HANDLED.load(Ordering::SeqCst));
+    app.back()?;
     app.wait_for_gone("查看详情", Duration::from_secs(2))?;
     assert!(app.screen().shows("Alpha Manga"));
 
@@ -1122,6 +1288,293 @@ fn android_action_sheet_detail_and_hardware_back_stack() -> Result<(), String> {
         !LAST_BACK_HANDLED.load(Ordering::SeqCst),
         "Root Library back press must return false to Android OS"
     );
+
+    Ok(())
+}
+
+#[test]
+fn shared_element_x_bidirectional_and_n_i_fallbacks() -> Result<(), String> {
+    let lib = create_temp_library();
+    // Add extra series so scrolling pushes row 0 offscreen for SourceOffscreen test
+    for idx in 1..=14 {
+        let extra_ch = lib
+            .root_dir
+            .join(format!("Series {idx:02}"))
+            .join("Ch 01");
+        std::fs::create_dir_all(&extra_ch).unwrap();
+        std::fs::write(extra_ch.join("01.png"), make_valid_png([90, 120, 180])).unwrap();
+    }
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated_manual_clock(lib.db_path.clone(), Some(root_str))?;
+
+    app.press("id:test-add-root")?;
+    app.wait_for("Alpha Manga")?;
+    app.wait_for("Series 14")?;
+
+    // 1. Happy path: bidirectional cover -> detail -> back SharedElement (`X`)
+    app.pause_clock()?;
+    app.press("label:Alpha Manga")?;
+    app.wait_for("id:detail-hero-cover")?;
+    app.fast_forward(Duration::from_millis(360))?;
+    app.resume_clock()?;
+    let enter_tel = store::detail_transition_telemetry();
+    assert_eq!(enter_tel.kind, store::DetailTransitionKind::SharedElement);
+    assert_eq!(enter_tel.fallback, store::DetailTransitionFallback::None);
+    assert!(!enter_tel.in_flight);
+    assert!(enter_tel
+        .shared_key
+        .as_deref()
+        .is_some_and(|k| k.starts_with("mango:cover:library:")));
+
+    app.press("返回")?;
+    app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
+    let back_tel = store::detail_transition_telemetry();
+    assert_eq!(back_tel.back_kind, store::DetailTransitionKind::SharedElement);
+    assert_eq!(back_tel.back_fallback, store::DetailTransitionFallback::None);
+
+    // 2. Mid-flight back interruption (<300ms) falls back to `N` with zero ghost layers
+    app.pause_clock()?;
+    app.press("label:Alpha Manga")?;
+    app.fast_forward(Duration::from_millis(100))?;
+    assert!(store::detail_transition_telemetry().in_flight);
+    app.press_key("escape")?;
+    app.fast_forward(Duration::from_millis(450))?;
+    app.resume_clock()?;
+    app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
+    let intr_tel = store::detail_transition_telemetry();
+    assert_eq!(intr_tel.back_kind, store::DetailTransitionKind::Navigation);
+    assert_eq!(
+        intr_tel.back_fallback,
+        store::DetailTransitionFallback::Interrupted
+    );
+    assert!(app.screen().shows("Alpha Manga"));
+
+    // 3. Runtime `reduce_motion` -> Instant (`I`), then restoring false re-enables `X`
+    app.set_environment("enable reduce motion", |env| {
+        env.reduce_motion = true;
+    })?;
+    app.press("label:Alpha Manga")?;
+    app.wait_for("id:detail-hero-cover")?;
+    let rm_tel = store::detail_transition_telemetry();
+    assert_eq!(rm_tel.kind, store::DetailTransitionKind::Instant);
+    assert_eq!(rm_tel.fallback, store::DetailTransitionFallback::ReducedMotion);
+    assert_eq!(rm_tel.shared_key, None);
+    app.press("返回")?;
+    app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
+    assert_eq!(
+        store::detail_transition_telemetry().back_kind,
+        store::DetailTransitionKind::Instant
+    );
+    app.set_environment("disable reduce motion", |env| {
+        env.reduce_motion = false;
+    })?;
+
+    // 4. Image load failure -> Navigation (`N`)
+    app.press("id:test-fail-alpha-cover")?;
+    app.press("label:Alpha Manga")?;
+    app.wait_for("id:detail-hero-cover")?;
+    let img_fail_tel = store::detail_transition_telemetry();
+    assert_eq!(img_fail_tel.kind, store::DetailTransitionKind::Navigation);
+    assert_eq!(
+        img_fail_tel.fallback,
+        store::DetailTransitionFallback::ImageFailed
+    );
+    assert_eq!(img_fail_tel.shared_key, None);
+    app.press("返回")?;
+    app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
+    app.press("id:test-clear-alpha-cover")?;
+
+    // 5. Duplicate IDs -> Navigation (`N`) and no duplicate shared key
+    app.press("id:test-inject-dup-beta")?;
+    app.wait_for("Beta Archive")?;
+    app.press("label:Beta Archive >> nth=0")?;
+    app.wait_for("id:detail-hero-cover")?;
+    let dup_tel = store::detail_transition_telemetry();
+    assert_eq!(dup_tel.kind, store::DetailTransitionKind::Navigation);
+    assert_eq!(dup_tel.fallback, store::DetailTransitionFallback::DuplicateId);
+    assert_eq!(dup_tel.shared_key, None);
+    app.press("返回")?;
+    app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
+
+    // 6. Offscreen source -> Navigation (`N`)
+    app.press("id:test-open-offscreen-alpha")?;
+    app.wait_for("id:detail-hero-cover")?;
+    let off_tel = store::detail_transition_telemetry();
+    assert_eq!(off_tel.kind, store::DetailTransitionKind::Navigation);
+    assert_eq!(
+        off_tel.fallback,
+        store::DetailTransitionFallback::SourceOffscreen
+    );
+    assert_eq!(off_tel.shared_key, None);
+
+    Ok(())
+}
+
+#[test]
+fn mochi_reader_image_hooks_chapter_cancel_priority_and_background_trim() -> Result<(), String> {
+    let lib = create_temp_library();
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated(lib.db_path.clone(), Some(root_str))?;
+
+    app.press("id:test-add-root")?;
+    app.wait_for("Beta Archive")?;
+    app.press("label:Beta Archive")?;
+    app.wait_for("Vol 01")?;
+    app.press("label:Vol 01")?;
+    app.wait_for_gone("正在扫描...", Duration::from_secs(3))?;
+    app.wait_for("1 / 4")?;
+
+    let s1 = store::reader_hook_stats();
+    assert!(s1.chapter_change_count >= 1);
+    assert!(s1.prioritize_calls >= 1);
+    assert!(!s1.last_prioritized_indices.is_empty());
+    assert!(!s1.prefetch_paused);
+
+    // Switch chapter via Chapter Picker: advances ChapterRequestGate epoch & cancels stale chapter work.
+    app.press("label:章节目录")?;
+    app.wait_for("id:reader-chapter-picker-popup")?;
+    app.press("id:reader-chapter-picker-popup >> Vol 02")?;
+    app.wait_for("1 / 2")?;
+
+    let s2 = store::reader_hook_stats();
+    assert!(s2.chapter_gate_epoch > s1.chapter_gate_epoch);
+    assert!(s2.chapter_change_count > s1.chapter_change_count);
+
+    // Background lifecycle pauses prefetch and triggers image cache trim.
+    app.set_environment("lifecycle background", |env| {
+        env.lifecycle = nsh_core::platform::Lifecycle::Background;
+    })?;
+    let s3 = store::reader_hook_stats();
+    assert!(s3.prefetch_paused);
+    assert!(s3.prefetch_pause_events >= 1);
+    assert!(s3.background_trims >= 1);
+
+    // Returning to Active lifecycle resumes prefetch cleanly.
+    app.set_environment("lifecycle active", |env| {
+        env.lifecycle = nsh_core::platform::Lifecycle::Active;
+    })?;
+    assert!(!store::reader_hook_stats().prefetch_paused);
+
+    Ok(())
+}
+
+#[test]
+fn desktop_keymap_ime_safety_modal_isolation_reader_actions_and_settings_rebind(
+) -> Result<(), String> {
+    let lib = create_temp_library();
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated(lib.db_path.clone(), Some(root_str))?;
+
+    app.press("id:test-add-root")?;
+    app.wait_for("Alpha Manga")?;
+    app.wait_for("Beta Archive")?;
+
+    // Modal isolation: About dialog blocks underlying Global/Page shortcuts (`ctrl+,` / `ctrl+f`).
+    app.press("label:关于 Mango")?;
+    app.wait_for("版本更新")?;
+    app.press_key("ctrl+,")?;
+    assert!(app.screen().shows("版本更新"));
+    assert!(!app.screen().shows("应用内快捷键 (Keymap)"));
+    app.press_key("escape")?;
+    app.wait_for_gone("版本更新", Duration::from_secs(2))?;
+
+    // `ctrl+,` opens Settings -> verify Keymap card + rebind + conflict + F11 guard + Escape recording cancel + Reset All.
+    app.press_key("ctrl+,")?;
+    app.wait_for("应用内快捷键 (Keymap)")?;
+    assert!(app.screen().shows("Alt+Enter"));
+
+    // Attempt reserved F11 on `window.fullscreen` -> rejected without crash.
+    app.press("id:keymap-row-window.fullscreen >> 改绑")?;
+    app.wait_for("label:改绑 切换全屏")?;
+    // Escape while recording cancels recording without leaving Settings.
+    app.press_key("escape")?;
+    app.wait_for_gone("label:改绑 切换全屏", Duration::from_secs(2))?;
+    assert!(app.screen().shows("应用内快捷键 (Keymap)"));
+
+    app.press("id:keymap-row-window.fullscreen >> 改绑")?;
+    app.wait_for("label:改绑 切换全屏")?;
+    app.clear("label:改绑 切换全屏")?;
+    app.type_text("label:改绑 切换全屏", "f11")?;
+    app.press("id:keymap-row-window.fullscreen >> 应用")?;
+    app.wait_for("无效或系统保留快捷键：reserved OS shortcut `f11` (it toggles full screen)")?;
+    app.press("id:keymap-row-window.fullscreen >> 取消")?;
+
+    // Conflict detection & replace conflict: try binding `search.focus` to `ctrl+,`.
+    app.press("id:keymap-row-search.focus >> 改绑")?;
+    app.clear("label:改绑 聚焦搜索框")?;
+    app.type_text("label:改绑 聚焦搜索框", "ctrl+,")?;
+    app.press("id:keymap-row-search.focus >> 应用")?;
+    app.wait_for("替换冲突")?;
+    app.press("替换冲突")?;
+    app.wait_for_gone("替换冲突", Duration::from_secs(2))?;
+    assert!(app.screen().shows("未绑定"));
+
+    // Reset all defaults restores `Ctrl+,` / `Ctrl+F`.
+    app.press("恢复全部默认")?;
+    app.wait_for_gone("未绑定", Duration::from_secs(2))?;
+
+    // `ctrl+f` from Settings navigates to Library & focuses search input; test IME composition safety (`When::Auto`).
+    app.press_key("ctrl+f")?;
+    app.wait_for("label:搜索漫画...")?;
+    app.compose("label:搜索漫画...", "Be")?;
+    app.type_text("label:搜索漫画...", "Beta")?;
+    app.wait_for_gone("Alpha Manga", Duration::from_secs(2))?;
+    app.press("label:清空搜索")?;
+    app.wait_for("Alpha Manga")?;
+
+    // Reader scoped shortcuts (`h` toggle HUD, `n` next page, `p` previous page).
+    app.press("label:Beta Archive")?;
+    app.wait_for("Vol 01")?;
+    app.press("label:Vol 01")?;
+    app.wait_for_gone("正在扫描...", Duration::from_secs(3))?;
+    app.wait_for("1 / 4")?;
+
+    app.press("label:阅读器设置")?;
+    app.wait_for("翻页")?;
+    app.press("翻页")?;
+    app.press_key("escape")?;
+    app.wait_for_gone("翻页", Duration::from_secs(2))?;
+
+    app.press_key("n")?;
+    app.wait_for("2 / 4")?;
+    app.press_key("p")?;
+    app.wait_for("1 / 4")?;
+    app.press_key("h")?;
+    app.wait_for_gone("id:reader-hud-top", Duration::from_secs(2))?;
+    app.press_key("h")?;
+    app.wait_for("id:reader-hud-top")?;
+
+    Ok(())
+}
+
+#[test]
+fn bulk_batch_bar_and_runtime_reduce_motion_toggle() -> Result<(), String> {
+    let lib = create_temp_library();
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated(lib.db_path.clone(), Some(root_str))?;
+
+    app.press("id:test-add-root")?;
+    app.wait_for("Alpha Manga")?;
+    app.wait_for("Beta Archive")?;
+
+    // Toggle simulated reduce motion at runtime while switching themes and using BatchBar.
+    app.press("id:test-sim-reduce-on")?;
+    app.press("选择")?;
+    app.wait_for("退出选择")?;
+    app.press("label:Alpha Manga")?;
+    app.wait_for("id:library-batch-bar")?;
+    assert!(app.screen().shows("已选择 1 项"));
+
+    app.press("label:深色模式")?;
+    app.press("label:Beta Archive")?;
+    app.wait_for("已选择 2 项")?;
+
+    app.press("id:test-sim-reduce-off")?;
+    app.press("id:library-batch-bar >> 收藏")?;
+    app.wait_for_gone("id:library-batch-bar", Duration::from_secs(2))?;
+    app.press("收藏 >> nth=0")?;
+    app.wait_for("Alpha Manga")?;
+    app.wait_for("Beta Archive")?;
 
     Ok(())
 }

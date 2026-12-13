@@ -1,5 +1,5 @@
 //! Library & Favorites view: Continue Reading banner, filter chips, sort controls,
-//! conditional BatchBar, and responsive virtualized cover grid (`virtual_list`).
+//! conditional BatchBar, and responsive virtualized cover grid (`list`).
 
 mod cards;
 
@@ -13,9 +13,12 @@ use crate::db::models::{MediaKind, ReadingStatus, SeriesSummary, SortKey};
 use crate::i18n;
 use crate::store::{self, LibraryFilter, Route};
 use crate::ui::{
-    action, action_sm, action_with_icon, empty_state, filter_chip, icon_action_spinning_with_tip,
-    icons, radius, search_input_reactive, segmented_text_group, segmented_text_item, status_badge,
-    styled_menu, styled_menu_item, styled_menu_separator, t, ButtonKind, IconKind, ValueTone,
+    action, action_sm, action_with_icon, batch_menu_trigger, border_color, concentric_radius,
+    control_color, empty_state, filter_chip, icon_action_spinning_with_tip, icons, radius_tier,
+    search_input_reactive, segmented_text_group, segmented_text_item, status_badge, styled_menu,
+    styled_menu_item, styled_menu_separator, surface_color, t, text_color_role,
+    trigger_layout_animation, BorderRole, ButtonKind, ControlRole, IconKind, MotionToken,
+    RadiusTier, SurfaceRole, TextRole, ValueTone,
 };
 
 use cards::series_virtual_grid;
@@ -27,6 +30,8 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
     let is_mobile = metrics.is_mobile;
     let (pad_l, pad_r) = page_horizontal_padding();
     let viewport_w = signal(if is_mobile { 390.0_f32 } else { 800.0_f32 });
+    let scroll_viewport_h = signal(0.0_f32);
+    let scroll_y = signal(0.0_f32);
     let compact = computed(move || ViewportClass::from_width(viewport_w.get(), is_mobile).is_compact());
     let cols = computed(move || {
         let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
@@ -37,6 +42,41 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
         metrics.compute_card_width(inner_w)
     });
     let scroll_key = if is_favorites { "favorites" } else { "library" };
+    let search_ref = element_ref();
+
+    effect(move || {
+        if store::search_focus_seq() > 0 && !is_favorites && !compact.get_untracked() {
+            let sr = search_ref.clone();
+            spawn(async move {
+                sr.focus();
+            });
+        }
+    });
+
+    effect(move || {
+        let is_cmp = compact.get();
+        let c = cols.get();
+        let cw = card_w.get();
+        let vh = scroll_viewport_h.get();
+        let sy = scroll_y.get();
+        let has_banner = store::last_read_summary(is_favorites).is_some();
+        let show_touch = is_mobile || is_cmp;
+        let card_h = if show_touch {
+            (cw * 1.32).round() + 64.0
+        } else {
+            284.0
+        };
+        let banner_offset = if has_banner { 86.0 } else { 0.0 };
+        store::set_grid_viewport_metrics(
+            is_favorites,
+            sy,
+            vh,
+            c,
+            card_h,
+            metrics.grid_gap,
+            banner_offset,
+        );
+    });
 
     view()
         .flex_1()
@@ -54,7 +94,7 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
                 .pl(px(pad_l))
                 .pr(px(pad_r))
                 .gap_3()
-                .child(header(is_favorites, series_list, is_mobile, compact))
+                .child(header(is_favorites, series_list, is_mobile, compact, search_ref))
                 .child(filter_and_sort_bar(is_favorites, compact))
                 .child(when(
                     move || !is_favorites && store::select_mode() && store::selected_count() > 0,
@@ -65,8 +105,16 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
             scroll()
                 .flex_1()
                 .w_full()
+                .on_layout(move |b: &Bounds<Points>| {
+                    let h = b.size.height.0;
+                    if h > 0.0 && (h - scroll_viewport_h.get_untracked()).abs() > 2.0 {
+                        scroll_viewport_h.set(h);
+                    }
+                })
                 .on_scroll(move |e: &ScrollEvent| {
-                    store::set_mobile_scroll_offset(scroll_key, e.offset.y.0);
+                    let y = e.offset.y.0.max(0.0);
+                    scroll_y.set(y);
+                    store::set_mobile_scroll_offset(scroll_key, y);
                 })
                 .child(
                     view()
@@ -106,6 +154,7 @@ fn header(
     series_list: Memo<Vec<SeriesSummary>>,
     is_mobile: bool,
     compact: Memo<bool>,
+    search_ref: ElementRef,
 ) -> impl IntoElement {
     let badge = status_badge(
         move || {
@@ -132,7 +181,10 @@ fn header(
                 })
             },
             || false,
-            store::toggle_select_mode,
+            || {
+                trigger_layout_animation(MotionToken::Layout);
+                store::toggle_select_mode();
+            },
         );
         if is_mobile {
             view().min_h(px(44.0)).justify_center().child(btn).into_element()
@@ -162,7 +214,7 @@ fn header(
                     .role(AccessibilityRole::Header)
                     .text_lg()
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(move || theme().foreground)
+                    .text_color(move || text_color_role(TextRole::Primary))
                 }))
                 .child(badge),
         )
@@ -171,14 +223,18 @@ fn header(
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(when(move || !compact.get() && !is_favorites, || {
-                    view().w(px(240.0)).child(search_input_reactive(
-                        store::search_query,
-                        move || t("LibrarySearch").to_owned(),
-                        move || SharedString::from(t("LibrarySearch")),
-                        |q| store::set_search_query(q),
-                        || store::set_search_query(""),
-                    ))
+                .child(when(move || !compact.get() && !is_favorites, move || {
+                    let sr = search_ref.clone();
+                    view().w(px(240.0)).child(
+                        search_input_reactive(
+                            store::search_query,
+                            move || t("LibrarySearch").to_owned(),
+                            move || SharedString::from(t("LibrarySearch")),
+                            |q| store::set_search_query(q),
+                            || store::set_search_query(""),
+                        )
+                        .element_ref(&sr),
+                    )
                 }))
                 .child(when(move || !compact.get(), || {
                     icon_action_spinning_with_tip(
@@ -215,10 +271,10 @@ fn continue_reading_banner(is_favorites: bool, compact: Memo<bool>) -> impl Into
                 .items_center()
                 .justify_between()
                 .gap_3()
-                .rounded(radius)
+                .rounded(move || radius_tier(RadiusTier::Lg))
                 .border_1()
-                .border_color(move || theme().border)
-                .bg(move || theme().card)
+                .border_color(move || border_color(BorderRole::Subtle))
+                .bg(move || surface_color(SurfaceRole::Raised))
                 .child(
                     view()
                         .flex_1()
@@ -231,10 +287,12 @@ fn continue_reading_banner(is_favorites: bool, compact: Memo<bool>) -> impl Into
                                 .w(px(40.0))
                                 .h(px(54.0))
                                 .flex_shrink_0()
-                                .rounded(px(6.0))
+                                .rounded(move || {
+                                    px(concentric_radius(theme().radius.0 * 1.5, 4.0).max(4.0))
+                                })
                                 .overflow_hidden()
                                 .border_1()
-                                .border_color(move || theme().border)
+                                .border_color(move || border_color(BorderRole::Subtle))
                                 .child(cards::cover_box(move || cover_memo.get())),
                         )
                         .child(
@@ -295,7 +353,7 @@ fn continue_reading_banner(is_favorites: bool, compact: Memo<bool>) -> impl Into
                 )
                 .child(
                     view().flex_shrink_0().child(
-                        if compact.get_untracked() {
+                        when(move || compact.get(), move || {
                             action_sm(
                                 ButtonKind::Primary,
                                 move || SharedString::from(t("ContinueReading")),
@@ -305,8 +363,8 @@ fn continue_reading_banner(is_favorites: bool, compact: Memo<bool>) -> impl Into
                                     }
                                 },
                             )
-                            .into_element()
-                        } else {
+                        })
+                        .otherwise(move || {
                             action_with_icon(
                                 ButtonKind::Primary,
                                 icons::PLAY,
@@ -318,8 +376,7 @@ fn continue_reading_banner(is_favorites: bool, compact: Memo<bool>) -> impl Into
                                     }
                                 },
                             )
-                            .into_element()
-                        },
+                        }),
                     ),
                 )
         },
@@ -433,6 +490,7 @@ fn filter_and_sort_bar(is_favorites: bool, compact: Memo<bool>) -> impl IntoElem
 
 fn batch_bar() -> impl IntoElement {
     view()
+        .test_id("library-batch-bar")
         .px_3()
         .py_2()
         .flex_row()
@@ -440,10 +498,10 @@ fn batch_bar() -> impl IntoElement {
         .items_center()
         .justify_between()
         .gap_2()
-        .rounded(radius)
+        .rounded(move || radius_tier(RadiusTier::Md))
         .border_1()
         .border_color(move || theme().primary)
-        .bg(move || theme().accent)
+        .bg(move || control_color(ControlRole::Selected))
         .child(
             text(move || i18n::batch_selected(store::locale(), store::selected_count()))
                 .text_xs()
@@ -464,27 +522,9 @@ fn batch_bar() -> impl IntoElement {
                 ))
                 .child(
                     styled_menu()
-                        .trigger(
-                            view()
-                                .h(px(26.0))
-                                .px(px(10.0))
-                                .flex_row()
-                                .items_center()
-                                .gap_1()
-                                .rounded(radius)
-                                .border_1()
-                                .border_color(move || theme().border)
-                                .bg(move || theme().background)
-                                .hover(|s| s.bg(move || theme().secondary))
-                                .child(
-                                    text(move || t("BatchSetStatus"))
-                                        .text_xs()
-                                        .text_color(move || theme().foreground),
-                                )
-                                .child(icons::svg_icon(icons::CHEVRON_DOWN, 12.0, move || {
-                                    theme().muted_foreground
-                                })),
-                        )
+                        .trigger(batch_menu_trigger(move || {
+                            SharedString::from(t("BatchSetStatus"))
+                        }))
                         .child(styled_menu_item(
                             move || SharedString::from(t("EditStatusWantToRead")),
                             || store::batch_set_status(ReadingStatus::WantToRead),
@@ -506,7 +546,10 @@ fn batch_bar() -> impl IntoElement {
                 .child(action_sm(
                     ButtonKind::Ghost,
                     move || SharedString::from(t("BatchExit")),
-                    store::exit_select_mode,
+                    || {
+                        trigger_layout_animation(MotionToken::Layout);
+                        store::exit_select_mode();
+                    },
                 )),
         )
 }

@@ -1,18 +1,23 @@
 //! Virtualized series cover grid & mobile Action Sheet builders for Library & Favorites.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use bento::shell::LayoutMetrics;
 use bento::ui::{ActionSheetItem, ActionSheetTone};
-use nsh_base::{button as base_button, theme};
+use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::{MediaKind, ReadingStatus, SeriesSummary};
 use crate::i18n;
 use crate::store;
 use crate::ui::{
-    color, cover_image, focus_ring, icons, status_badge_reactive, styled_context_menu,
-    styled_menu_item, styled_menu_item_checked, styled_menu_separator, t,
+    border_color, color, concentric_radius, control_color, cover_image,
+    effective_duration_for, icons, radius_tier, series_card_button,
+    series_card_touch_action_button, shared_element_transition, status_badge_reactive,
+    styled_context_menu, styled_menu_item, styled_menu_item_checked, styled_menu_separator,
+    surface_color, t, text_color_role, BorderRole, ControlRole, MotionToken, RadiusTier,
+    SurfaceRole, TextRole,
 };
 
 pub(super) fn cover_box(path: impl Fn() -> Option<String> + Copy + 'static) -> impl IntoElement {
@@ -102,7 +107,6 @@ pub(super) fn series_virtual_grid(
     is_mobile: bool,
     is_compact: bool,
 ) -> impl IntoElement {
-    let reduced = reduce_motion();
     let metrics = LayoutMetrics::current();
     let gap = metrics.grid_gap;
     let show_touch_action = is_mobile || is_compact;
@@ -111,8 +115,9 @@ pub(super) fn series_virtual_grid(
     } else {
         284.0
     };
+    let scope = store::collection_scope_name(is_favorites);
 
-    virtual_list(
+    list(
         move || series_list.with(Vec::len),
         move |at| {
             // Zero per-row local signals: derive everything from `series_list` at `at.index()`.
@@ -126,6 +131,32 @@ pub(super) fn series_virtual_grid(
             let status_fn = move || {
                 item.with(|s| s.as_ref().map_or(ReadingStatus::None, |x| x.status))
             };
+            let is_lifted = move || {
+                item.with(|s| {
+                    s.as_ref()
+                        .is_some_and(|x| store::is_shared_cover_lifted(scope, &x.path))
+                })
+            };
+            let shared_key = move || -> Option<Arc<str>> {
+                let (path, cover_path) = item.with(|s| {
+                    s.as_ref()
+                        .map(|x| (x.path.clone(), x.cover_path.clone()))
+                        .unwrap_or_default()
+                });
+                if path.is_empty() {
+                    return None;
+                }
+                let dup_count =
+                    series_list.with(|list| list.iter().filter(|s| s.path == path).count());
+                store::card_shared_element_key(
+                    is_favorites,
+                    &path,
+                    cover_path.as_deref(),
+                    dup_count,
+                )
+            };
+            let cover_radius =
+                move || px(concentric_radius(theme().radius.0 * 1.5, 1.0).max(4.0));
 
             let cover_area = view()
                 .w_full()
@@ -137,30 +168,59 @@ pub(super) fn series_virtual_grid(
                     }
                 })
                 .relative()
-                .overflow_hidden()
                 .child(
-                    base_button()
-                        .on_press(move || {
-                            if let Some(s) = item.get_untracked() {
-                                if !is_favorites && store::select_mode() {
-                                    store::toggle_selected(&s.path);
-                                } else {
-                                    store::open_series(s.path);
-                                }
-                            }
-                        })
-                        .accessibility_label(move || {
-                            SharedString::from(
-                                item.with(|s| s.as_ref().map(|x| x.name.clone()).unwrap_or_default()),
-                            )
-                        })
+                    view()
                         .w_full()
                         .h_full()
-                        .when(!reduced, |b| b.active(|s| s.opacity(0.92)))
-                        .focus_visible(focus_ring)
-                        .child(cover_image(
-                            move || item.with(|s| s.as_ref().and_then(|x| x.cover_path.clone())),
-                            ResizeMode::Cover,
+                        .rounded_t(cover_radius)
+                        .overflow_hidden()
+                        .bg(move || surface_color(SurfaceRole::Inset))
+                        .child(when(
+                            move || !is_lifted(),
+                            move || {
+                                view()
+                                    .w_full()
+                                    .h_full()
+                                    .rounded_t(cover_radius)
+                                    .overflow_hidden()
+                                    .shared_element(shared_key)
+                                    .shared_transition(shared_element_transition)
+                                    .child(
+                                        series_card_button(
+                                            move || {
+                                                Some(SharedString::from(item.with(|s| {
+                                                    s.as_ref()
+                                                        .map(|x| x.name.clone())
+                                                        .unwrap_or_default()
+                                                })))
+                                            },
+                                            move || {
+                                                if let Some(s) = item.get_untracked() {
+                                                    if !is_favorites && store::select_mode() {
+                                                        store::toggle_selected(&s.path);
+                                                    } else {
+                                                        store::open_series_from_grid(
+                                                            is_favorites,
+                                                            s.path,
+                                                            at.index(),
+                                                        );
+                                                    }
+                                                }
+                                            },
+                                        )
+                                        .w_full()
+                                        .h_full()
+                                        .active(|s| s.opacity(0.92))
+                                        .child(cover_image(
+                                            move || {
+                                                item.with(|s| {
+                                                    s.as_ref().and_then(|x| x.cover_path.clone())
+                                                })
+                                            },
+                                            ResizeMode::Cover,
+                                        )),
+                                    )
+                            },
                         )),
                 )
                 .child(when(
@@ -172,20 +232,20 @@ pub(super) fn series_virtual_grid(
                             .left(px(8.0))
                             .w(px(22.0))
                             .h(px(22.0))
-                            .rounded(px(6.0))
+                            .rounded(move || radius_tier(RadiusTier::Sm))
                             .border_1()
                             .border_color(move || {
                                 if is_sel() {
                                     theme().primary
                                 } else {
-                                    theme().border
+                                    border_color(BorderRole::Subtle)
                                 }
                             })
                             .bg(move || {
                                 if is_sel() {
                                     theme().primary
                                 } else {
-                                    theme().card.opacity(0.85)
+                                    surface_color(SurfaceRole::Raised).opacity(0.88)
                                 }
                             })
                             .items_center()
@@ -206,7 +266,7 @@ pub(super) fn series_virtual_grid(
                         .w(px(24.0))
                         .h(px(24.0))
                         .rounded_full()
-                        .bg(move || theme().card.opacity(0.88))
+                        .bg(move || surface_color(SurfaceRole::Raised).opacity(0.90))
                         .items_center()
                         .justify_center()
                         .pointer_events(PointerEvents::None)
@@ -215,96 +275,80 @@ pub(super) fn series_virtual_grid(
                         }))
                 }))
                 .child(when(move || show_touch_action, move || {
-                    base_button()
-                        .test_id("library-card-action-btn")
-                        .on_press(move || {
+                    series_card_touch_action_button(
+                        move || Some(SharedString::from(t("ActionMore"))),
+                        move || {
                             if let Some(s) = item.get_untracked() {
                                 open_series_action_sheet(s);
                             }
-                        })
-                        .accessibility_label(move || SharedString::from(t("ActionMore")))
-                        .absolute()
-                        .bottom(px(2.0))
-                        .right(px(2.0))
-                        .w(px(44.0))
-                        .h(px(44.0))
-                        .items_center()
-                        .justify_center()
-                        .active(|s| s.opacity(0.85))
-                        .focus_visible(focus_ring)
-                        .child(
-                            view()
-                                .w(px(28.0))
-                                .h(px(28.0))
-                                .rounded_full()
-                                .border_1()
-                                .border_color(move || theme().border)
-                                .bg(move || theme().card.opacity(0.9))
-                                .items_center()
-                                .justify_center()
-                                .child(icons::svg_icon(
-                                    icons::MORE_HORIZONTAL,
-                                    15.0,
-                                    move || theme().foreground,
-                                )),
-                        )
+                        },
+                    )
                 }));
 
-            let footer_area = base_button()
-                .on_press(move || {
+            let footer_area = series_card_button(
+                None::<SharedString>,
+                move || {
                     if let Some(s) = item.get_untracked() {
                         if !is_favorites && store::select_mode() {
                             store::toggle_selected(&s.path);
                         } else {
-                            store::open_series(s.path);
+                            store::open_series_from_grid(is_favorites, s.path, at.index());
                         }
                     }
+                },
+            )
+            .w_full()
+            .flex_1()
+            .px_2p5()
+            .py_2()
+            .rounded_b(cover_radius)
+            .justify_between()
+            .gap_1()
+            .child(
+                text(move || {
+                    item.with(|s| s.as_ref().map(|x| x.name.clone()).unwrap_or_default())
                 })
                 .w_full()
-                .flex_1()
-                .px_2p5()
-                .py_2()
-                .justify_between()
-                .gap_1()
-                .child(
-                    text(move || {
-                        item.with(|s| s.as_ref().map(|x| x.name.clone()).unwrap_or_default())
-                    })
+                .number_of_lines(1)
+                .text_sm()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(move || {
+                    if is_sel() {
+                        theme().accent_foreground
+                    } else {
+                        text_color_role(TextRole::Primary)
+                    }
+                }),
+            )
+            .child(
+                view()
                     .w_full()
-                    .number_of_lines(1)
-                    .text_sm()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(move || theme().foreground),
-                )
-                .child(
-                    view()
-                        .w_full()
-                        .flex_row()
-                        .items_center()
-                        .justify_between()
-                        .gap_1p5()
-                        .child(when(
-                            move || status_fn() != ReadingStatus::None,
-                            move || status_badge_reactive(status_fn),
-                        ))
-                        .child(
-                            text(move || {
-                                let (ch, is_novel) = item.with(|s| {
-                                    s.as_ref().map_or((0, false), |x| {
-                                        (x.chapter_count, x.media_kind == MediaKind::Novel)
-                                    })
-                                });
-                                if is_novel {
-                                    i18n::novel_chapters_count(store::locale(), ch)
-                                } else {
-                                    i18n::chapters_count(store::locale(), ch)
-                                }
-                            })
-                            .text_xs()
-                            .tabular_nums()
-                            .text_color(move || theme().muted_foreground),
-                        ),
-                );
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap_1p5()
+                    .child(when(
+                        move || status_fn() != ReadingStatus::None,
+                        move || status_badge_reactive(status_fn),
+                    ))
+                    .child(
+                        text(move || {
+                            let (ch, is_novel) = item.with(|s| {
+                                s.as_ref().map_or((0, false), |x| {
+                                    (x.chapter_count, x.media_kind == MediaKind::Novel)
+                                })
+                            });
+                            if is_novel {
+                                i18n::novel_chapters_count(store::locale(), ch)
+                            } else {
+                                i18n::chapters_count(store::locale(), ch)
+                            }
+                        })
+                        .text_xs()
+                        .tabular_nums()
+                        .text_color(move || text_color_role(TextRole::Secondary)),
+                    ),
+            );
 
             let card_body = view()
                 .w_full()
@@ -315,18 +359,40 @@ pub(super) fn series_virtual_grid(
                         px(284.0)
                     }
                 })
-                .overflow_hidden()
-                .rounded_xl()
+                .rounded(move || radius_tier(RadiusTier::Lg))
                 .border_1()
                 .border_color(move || {
                     if is_sel() {
                         theme().primary
                     } else {
-                        theme().border
+                        border_color(BorderRole::Subtle)
                     }
                 })
-                .bg(move || theme().card)
-                .hover(|s| s.border_color(move || theme().primary))
+                .bg(move || {
+                    if is_sel() {
+                        control_color(ControlRole::Selected)
+                    } else {
+                        surface_color(SurfaceRole::Raised)
+                    }
+                })
+                .hover(move |s| {
+                    s.border_color(move || {
+                        if is_sel() {
+                            theme().primary
+                        } else {
+                            border_color(BorderRole::Focus)
+                        }
+                    })
+                    .bg(move || {
+                        if is_sel() {
+                            control_color(ControlRole::Selected)
+                        } else {
+                            surface_color(SurfaceRole::Inset)
+                        }
+                    })
+                })
+                .transition_colors()
+                .duration(move || effective_duration_for(MotionToken::Hover))
                 .child(cover_area)
                 .child(footer_area);
 

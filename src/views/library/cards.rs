@@ -298,6 +298,8 @@ pub(super) fn series_virtual_grid(
                 }
             })
             .w_full()
+            .min_w(px(0.0))
+            .overflow_hidden()
             .flex_1()
             .px_2p5()
             .py_2()
@@ -307,6 +309,7 @@ pub(super) fn series_virtual_grid(
             .child(
                 text(move || item.with(|s| s.as_ref().map(|x| x.name.clone()).unwrap_or_default()))
                     .w_full()
+                    .min_w(px(0.0))
                     .number_of_lines(1)
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
@@ -321,6 +324,7 @@ pub(super) fn series_virtual_grid(
             .child(
                 view()
                     .w_full()
+                    .min_w(px(0.0))
                     .flex_row()
                     .items_center()
                     .justify_between()
@@ -342,6 +346,8 @@ pub(super) fn series_virtual_grid(
                                 i18n::chapters_count(store::locale(), ch)
                             }
                         })
+                        .min_w(px(0.0))
+                        .number_of_lines(1)
                         .text_xs()
                         .tabular_nums()
                         .text_color(move || text_color_role(TextRole::Secondary)),
@@ -350,6 +356,7 @@ pub(super) fn series_virtual_grid(
 
             let card_body = view()
                 .w_full()
+                .overflow_hidden()
                 .h(move || {
                     if show_touch_action {
                         px((card_w.get() * 1.32).round() + 64.0)

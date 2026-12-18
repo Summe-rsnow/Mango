@@ -5,8 +5,10 @@ mod cards;
 
 use bento::responsive::{CardGridSpec, grid_columns_and_width_for};
 use bento::shell::{
-    LayoutMetrics, ViewportClass, bottom_scroll_clearance, page_horizontal_padding,
+    LayoutMetrics, ViewportClass, bottom_scroll_clearance, horizontal_fading_scroll,
+    page_horizontal_padding,
 };
+use bento::ui::{ActionSheetItem, ActionSheetTone};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
@@ -37,12 +39,21 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
         computed(move || ViewportClass::from_width(viewport_w.get(), is_mobile).is_compact());
     let grid_spec = CardGridSpec::media(is_mobile);
     let cols = computed(move || {
-        let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
-        grid_columns_and_width_for(inner_w, grid_spec).0
+        if is_mobile {
+            store::library_mobile_cols()
+        } else {
+            let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
+            grid_columns_and_width_for(inner_w, grid_spec).0
+        }
     });
     let card_w = computed(move || {
         let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
-        grid_columns_and_width_for(inner_w, grid_spec).1
+        if is_mobile {
+            let c = store::library_mobile_cols() as f32;
+            ((inner_w - metrics.grid_gap * (c - 1.0) - 4.0) / c).clamp(80.0, 240.0)
+        } else {
+            grid_columns_and_width_for(inner_w, grid_spec).1
+        }
     });
     let scroll_key = if is_favorites { "favorites" } else { "library" };
     let search_ref = element_ref();
@@ -108,7 +119,7 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
                     compact,
                     search_ref,
                 ))
-                .child(filter_and_sort_bar(is_favorites, compact))
+                .child(filter_and_sort_bar(is_favorites, is_mobile, compact))
                 .child(when(
                     move || !is_favorites && store::select_mode() && store::selected_count() > 0,
                     batch_bar,
@@ -499,18 +510,135 @@ fn sort_segmented() -> impl IntoElement {
         ))
 }
 
-fn filter_and_sort_bar(is_favorites: bool, compact: Memo<bool>) -> impl IntoElement {
+fn open_mobile_filter_sheet(is_favorites: bool) {
+    let title = t("LibraryFilterSheetTitle").to_owned();
+    store::open_action_sheet(title, None, move || {
+        let cur = store::status_filter();
+        let cur_sort = store::sort_key();
+        let asc = store::sort_asc();
+        let mut items = vec![
+            (LibraryFilter::All, "LibraryFilterAll"),
+            (LibraryFilter::Comics, "LibraryFilterComics"),
+            (LibraryFilter::Novels, "LibraryFilterNovels"),
+            (LibraryFilter::WantToRead, "LibraryFilterWantToRead"),
+            (LibraryFilter::Completed, "LibraryFilterCompleted"),
+            (LibraryFilter::OnHold, "LibraryFilterOnHold"),
+        ]
+        .into_iter()
+        .map(|(filter, key)| {
+            let item = ActionSheetItem::new(t(key), move || store::set_status_filter(filter));
+            if cur == filter {
+                item.with_icon(icons::CHECK)
+                    .with_tone(ActionSheetTone::Primary)
+            } else {
+                item
+            }
+        })
+        .collect::<Vec<_>>();
+
+        if !is_favorites {
+            let item = ActionSheetItem::new(t("LibraryFilterFavorites"), || {
+                store::set_status_filter(LibraryFilter::Favorites);
+            });
+            items.push(if cur == LibraryFilter::Favorites {
+                item.with_icon(icons::CHECK)
+                    .with_tone(ActionSheetTone::Primary)
+            } else {
+                item
+            });
+        }
+
+        let name_arrow = if cur_sort == SortKey::Name {
+            if asc { " ↑" } else { " ↓" }
+        } else {
+            ""
+        };
+        let status_arrow = if cur_sort == SortKey::Status {
+            if asc { " ↑" } else { " ↓" }
+        } else {
+            ""
+        };
+        items.push(
+            ActionSheetItem::new(format!("{}{name_arrow}", t("SortName")), || {
+                store::toggle_sort(SortKey::Name);
+            })
+            .with_tone(if cur_sort == SortKey::Name {
+                ActionSheetTone::Primary
+            } else {
+                ActionSheetTone::Normal
+            }),
+        );
+        items.push(
+            ActionSheetItem::new(format!("{}{status_arrow}", t("SortStatus")), || {
+                store::toggle_sort(SortKey::Status);
+            })
+            .with_tone(if cur_sort == SortKey::Status {
+                ActionSheetTone::Primary
+            } else {
+                ActionSheetTone::Normal
+            }),
+        );
+        items
+    });
+}
+
+fn filter_and_sort_bar(
+    is_favorites: bool,
+    is_mobile: bool,
+    compact: Memo<bool>,
+) -> impl IntoElement {
+    let mobile_cols_chip = move || {
+        when(
+            move || is_mobile,
+            || {
+                filter_chip(
+                    || store::library_mobile_cols() == 2,
+                    move || {
+                        SharedString::from(if store::library_mobile_cols() == 2 {
+                            t("LibraryCols2")
+                        } else {
+                            t("LibraryCols3")
+                        })
+                    },
+                    || {
+                        let next = if store::library_mobile_cols() == 2 {
+                            3
+                        } else {
+                            2
+                        };
+                        store::set_library_mobile_cols(next);
+                    },
+                )
+            },
+        )
+    };
+
     when(
         move || compact.get(),
         move || {
-            scroll().w_full().horizontal().scrollbar(false).child(
-                view()
-                    .flex_row()
-                    .items_center()
-                    .gap_2p5()
-                    .child(filter_chips_row(is_favorites))
-                    .child(sort_segmented()),
-            )
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(view().test_id("library-filter-drawer-btn").child(action_sm(
+                    ButtonKind::Secondary,
+                    move || SharedString::from(t("LibraryFilterDrawer")),
+                    move || open_mobile_filter_sheet(is_favorites),
+                )))
+                .child(
+                    horizontal_fading_scroll(20.0)
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(filter_chips_row(is_favorites))
+                                .child(sort_segmented())
+                                .child(mobile_cols_chip()),
+                        ),
+                )
         },
     )
     .otherwise(move || {
@@ -520,11 +648,9 @@ fn filter_and_sort_bar(is_favorites: bool, compact: Memo<bool>) -> impl IntoElem
             .justify_between()
             .gap_3()
             .child(
-                scroll()
+                horizontal_fading_scroll(20.0)
                     .flex_1()
                     .min_w(px(0.0))
-                    .horizontal()
-                    .scrollbar(false)
                     .child(filter_chips_row(is_favorites)),
             )
             .child(view().flex_shrink_0().child(sort_segmented()))

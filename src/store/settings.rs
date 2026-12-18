@@ -2,9 +2,11 @@
 
 use std::collections::HashSet;
 
+use bento::motion::MotionPreference;
 use bento::shell::ThemeMode;
 use bento::updater::UpdateStatus;
 use bento::{AppMeta, BentoLocale, set_bento_locale};
+use mochi::ReaderOrientationLock;
 use nsh_core::prelude::*;
 
 use crate::db::models::{AppSettings, CloseBehavior, FitMode, PageLayout, ReadingMode};
@@ -109,6 +111,36 @@ pub fn set_rtl(rtl: bool) {
 
 pub fn set_auto_read_single(enabled: bool) {
     update_settings_and_persist(|s| s.auto_read_single = enabled);
+}
+
+pub fn motion_preference() -> MotionPreference {
+    settings_sig().get().0.motion_preference
+}
+
+pub fn set_motion_preference(pref: MotionPreference) {
+    update_settings_and_persist(|s| s.motion_preference = pref);
+    bento::motion::set_motion_preference(pref);
+}
+
+pub fn library_mobile_cols() -> usize {
+    if settings_sig().get().0.library_mobile_cols == 3 {
+        3
+    } else {
+        2
+    }
+}
+
+pub fn set_library_mobile_cols(cols: u8) {
+    let clamped = if cols == 3 { 3 } else { 2 };
+    update_settings_and_persist(|s| s.library_mobile_cols = clamped);
+}
+
+pub fn reader_orientation_lock() -> ReaderOrientationLock {
+    settings_sig().get().0.reader_orientation_lock
+}
+
+pub fn set_reader_orientation_lock(lock: ReaderOrientationLock) {
+    update_settings_and_persist(|s| s.reader_orientation_lock = lock);
 }
 
 pub fn add_root_dir(dir: String) {

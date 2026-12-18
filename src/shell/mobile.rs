@@ -7,7 +7,6 @@
 use bento::shell::{
     floating_dock, floating_dock_item, mobile_top_bar_with_below, mobile_touch_icon,
 };
-use bento::updater::UpdateStatus;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
@@ -47,8 +46,6 @@ pub(super) fn mobile_top_bar(search_open: Signal<bool>) -> impl IntoElement {
             )
         }));
 
-    let has_update = move || matches!(store::update_status(), UpdateStatus::Available(_));
-
     let right = vec![
         mobile_touch_icon(
             icons::REFRESH,
@@ -76,32 +73,6 @@ pub(super) fn mobile_top_bar(search_open: Signal<bool>) -> impl IntoElement {
             },
         )
         .into_element(),
-        mobile_touch_icon(
-            icons::GLOBE,
-            move || Some(SharedString::from(t("SettingsLang"))),
-            || false,
-            store::toggle_locale,
-        )
-        .into_element(),
-        view()
-            .relative()
-            .child(mobile_touch_icon(
-                icons::INFO,
-                move || Some(SharedString::from(t("NavAbout"))),
-                store::about_open,
-                || store::set_about_open(true),
-            ))
-            .child(when(has_update, || {
-                view()
-                    .absolute()
-                    .top(px(6.0))
-                    .right(px(6.0))
-                    .w(px(8.0))
-                    .h(px(8.0))
-                    .rounded_full()
-                    .bg(move || theme().primary)
-            }))
-            .into_element(),
     ];
 
     let below = when(

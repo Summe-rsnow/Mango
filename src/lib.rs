@@ -53,6 +53,20 @@ fn native(registry: &mut Registry) {
 pub fn App() -> impl IntoElement {
     store::load();
 
+    // Forward OS / Android share-sheet text (`Application.on("openText")`) directly into search
+    spawn(async move {
+        loop {
+            let shared = nsh_core::prelude::next_open_text().await;
+            let q = shared.text.trim().to_owned();
+            if !q.is_empty() {
+                store::set_search_query(q);
+                if !matches!(untracked(store::route), store::Route::Library) {
+                    store::navigate(store::Route::Library);
+                }
+            }
+        }
+    });
+
     let root_content = || {
         view()
             .flex_1()

@@ -8,6 +8,7 @@ use std::path::Path;
 
 use bento::shell::is_mobile_platform;
 use bento::ui::page_scroll_body_adaptive;
+use bento::updater::about_panel_with_tagline;
 use nsh_base::theme;
 use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
@@ -15,7 +16,7 @@ use nsh_core::prelude::*;
 use crate::store;
 use crate::ui::{
     BorderRole, ButtonKind, IconKind, RadiusTier, SurfaceRole, TextRole, action, action_busy,
-    action_with_icon, border_color, card, divider, icon_action_with_tip, icons, radius_tier,
+    action_with_icon, border_color, card, icon_action_with_tip, icons, radius_tier,
     section_title_with_icon, setting_row, surface_color, t, text_color_role, text_field_reactive,
 };
 
@@ -329,27 +330,25 @@ fn library_directories_card(is_mobile: bool) -> impl IntoElement {
 }
 
 fn formats_about_card() -> impl IntoElement {
-    card()
-        .p_4()
-        .gap_3()
-        .child(section_title_with_icon(icons::INFO, move || {
-            SharedString::from(t("SettingsFormats"))
-        }))
+    view()
+        .gap_4()
         .child(
-            text(move || t("SettingsFormatsDesc"))
-                .text_xs()
-                .text_color(move || theme().muted_foreground),
+            card()
+                .p_4()
+                .gap_3()
+                .child(section_title_with_icon(icons::INFO, move || {
+                    SharedString::from(t("SettingsFormats"))
+                }))
+                .child(
+                    text(move || t("SettingsFormatsDesc"))
+                        .text_xs()
+                        .text_color(move || theme().muted_foreground),
+                ),
         )
-        .child(divider())
-        .child(setting_row(
-            move || SharedString::from(t("SettingsAbout")),
-            move || SharedString::from(t("SettingsAboutDesc")),
-            action_with_icon(
-                ButtonKind::Secondary,
-                icons::INFO,
-                move || SharedString::from(t("NavAbout")),
-                || false,
-                || store::set_about_open(true),
-            ),
+        .child(about_panel_with_tagline(
+            crate::APP_META,
+            move || SharedString::from(t("AppTagline")),
+            store::update_status,
+            || store::check_for_updates(crate::APP_META),
         ))
 }

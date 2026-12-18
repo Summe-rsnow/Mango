@@ -404,6 +404,7 @@ pub fn reader_image_hooks() -> ReaderImageHooks {
                 }
             });
         })),
-        ..Default::default()
+        orientation_lock: Some(Rc::new(super::settings::reader_orientation_lock)),
+        on_orientation_lock_change: Some(Rc::new(super::settings::set_reader_orientation_lock)),
     }
 }

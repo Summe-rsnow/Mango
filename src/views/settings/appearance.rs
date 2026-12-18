@@ -1,5 +1,6 @@
 //! Appearance & Language settings card.
 
+use bento::ui::motion_preference_picker;
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
@@ -8,7 +9,7 @@ use crate::i18n::Locale;
 use crate::store;
 use crate::ui::{
     accent_color_picker, card, divider, icons, section_title_with_icon, segmented_text_group,
-    segmented_text_item, t,
+    segmented_text_item, setting_row, t,
 };
 
 use super::responsive_setting_row;
@@ -89,4 +90,10 @@ pub(super) fn appearance_language_card(is_mobile: bool) -> impl IntoElement {
                     store::set_accent_color,
                 )),
         )
+        .child(divider())
+        .child(setting_row(
+            move || SharedString::from(t("SettingsMotionPref")),
+            move || SharedString::from(t("SettingsMotionPrefDesc")),
+            motion_preference_picker(store::motion_preference, store::set_motion_preference),
+        ))
 }

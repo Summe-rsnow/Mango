@@ -7,8 +7,8 @@ mod hero;
 use std::path::Path;
 
 use bento::shell::{
-    ViewportClass, bottom_scroll_clearance, effective_safe_insets, is_mobile_platform,
-    page_horizontal_padding,
+    ViewportClass, bottom_scroll_clearance, effective_safe_insets, horizontal_fading_scroll,
+    is_mobile_platform, mobile_touch_icon, page_horizontal_padding,
 };
 use nsh_core::prelude::*;
 
@@ -193,28 +193,56 @@ fn detail_toolbar(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
         },
     );
 
-    let left_group = view()
-        .flex_row()
-        .items_center()
-        .gap_2()
-        .child(if is_mobile {
-            view()
-                .min_h(px(44.0))
-                .justify_center()
-                .child(back_btn)
-                .into_element()
-        } else {
-            back_btn.into_element()
-        })
-        .child(if is_mobile {
-            view()
-                .min_h(px(44.0))
-                .justify_center()
-                .child(edit_btn)
-                .into_element()
-        } else {
-            edit_btn.into_element()
-        });
+    let left_group = if is_mobile {
+        view()
+            .flex_row()
+            .items_center()
+            .gap_1p5()
+            .child(
+                view()
+                    .min_w(px(48.0))
+                    .min_h(px(48.0))
+                    .items_center()
+                    .justify_center()
+                    .child(mobile_touch_icon(
+                        icons::ARROW_LEFT,
+                        move || Some(SharedString::from(t("ReaderBack"))),
+                        || false,
+                        store::go_back_from_detail,
+                    )),
+            )
+            .child(
+                view()
+                    .min_w(px(48.0))
+                    .min_h(px(48.0))
+                    .items_center()
+                    .justify_center()
+                    .child(mobile_touch_icon(
+                        icons::EDIT,
+                        move || {
+                            Some(SharedString::from(if store::detail_edit_mode() {
+                                t("EditCancel")
+                            } else {
+                                t("EditAction")
+                            }))
+                        },
+                        store::detail_edit_mode,
+                        || {
+                            trigger_layout_animation(MotionToken::Layout);
+                            store::toggle_detail_edit_mode();
+                        },
+                    )),
+            )
+            .into_element()
+    } else {
+        view()
+            .flex_row()
+            .items_center()
+            .gap_2()
+            .child(back_btn)
+            .child(edit_btn)
+            .into_element()
+    };
 
     let right_group = view()
         .flex_row()
@@ -272,10 +300,8 @@ fn detail_toolbar(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
         .child(when(
             move || compact.get(),
             || {
-                scroll()
+                horizontal_fading_scroll(20.0)
                     .w_full()
-                    .horizontal()
-                    .scrollbar(false)
                     .child(status_chips_row())
             },
         ))

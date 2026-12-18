@@ -512,7 +512,7 @@ fn shell_sidebar_locale_switch_theme_and_about_dialog() -> Result<(), String> {
     assert!(!app.screen().shows("打开发布页 (GitHub Releases)"));
     assert!(!app.screen().shows("轻量高性能原生本地漫画与小说阅读器"));
     app.press("Close")?;
-    app.wait_for_gone("Open GitHub Releases", Duration::from_secs(2))?;
+    app.wait_for_gone("Close", Duration::from_secs(2))?;
 
     app.press("label:Library")?;
     app.wait_for("Comic Series")?;
@@ -1579,6 +1579,71 @@ fn bulk_batch_bar_and_runtime_reduce_motion_toggle() -> Result<(), String> {
     app.press("收藏 >> nth=0")?;
     app.wait_for("Alpha Manga")?;
     app.wait_for("Beta Archive")?;
+
+    Ok(())
+}
+
+#[test]
+fn mobile_cols_filter_sheet_settings_about_and_detail_brief_collapse() -> Result<(), String> {
+    let lib = create_temp_library();
+    let long_summary = "这是一段非常长的作品简介，用于在窄屏移动设备上验证简介默认最多折叠显示三行，并支持点击展开全部简介以及再次收起简介，同时验证长作者名称和长标题在 360dp 屏幕下不会溢出裁切异常。";
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated_with(
+        Os::Android,
+        Idiom::Phone,
+        360.0,
+        780.0,
+        lib.db_path.clone(),
+        Some(root_str),
+        "书库",
+    )?;
+
+    app.press("id:test-add-root")?;
+    app.wait_for("Alpha Manga")?;
+
+    // Mobile grid 2/3-col toggle & filter bottom sheet
+    assert!(app.screen().shows("2 列"));
+    app.press("2 列")?;
+    app.wait_for("3 列")?;
+    app.press("3 列")?;
+    app.wait_for("2 列")?;
+
+    app.press("id:library-filter-drawer-btn >> 筛选")?;
+    app.wait_for("筛选与排序")?;
+    app.press("label:筛选与排序 >> 漫画")?;
+    app.wait_for_gone("筛选与排序", Duration::from_secs(2))?;
+
+    // Mobile Settings shows Motion Preference + inline About panel
+    app.press("id:mobile-bottom-dock >> 设置")?;
+    app.wait_for("动效偏好")?;
+    assert!(app.screen().shows("Summe-rsnow/Mango"));
+    assert!(app.screen().shows("打开发布页 (GitHub Releases)"));
+
+    // Return to Library -> Detail collapsible summary + long author narrow width (`ISSUE-014`)
+    app.press("id:mobile-bottom-dock >> 书库")?;
+    app.wait_for("Alpha Manga")?;
+    app.press("id:library-card-action-btn >> nth=0")?;
+    app.wait_for("编辑信息...")?;
+    app.press("编辑信息...")?;
+    app.wait_for("保存")?;
+    app.clear("label:作者")?;
+    app.type_text(
+        "label:作者",
+        "VeryLongAuthorNameWithoutSpacesThatMustWrapGracefullyOnNarrowPhones",
+    )?;
+    app.clear("label:简介")?;
+    app.type_text("label:简介", long_summary)?;
+    app.press("保存")?;
+    app.wait_for_gone("保存", Duration::from_secs(2))?;
+
+    app.press("id:library-card-action-btn >> nth=0")?;
+    app.wait_for("查看详情")?;
+    app.press("查看详情")?;
+    app.wait_for("展开简介")?;
+    app.press("展开简介")?;
+    app.wait_for("收起简介")?;
+    app.press("收起简介")?;
+    app.wait_for("展开简介")?;
 
     Ok(())
 }

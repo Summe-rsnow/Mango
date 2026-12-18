@@ -8,9 +8,10 @@ use crate::db::models::{MediaKind, ReadingStatus};
 use crate::i18n;
 use crate::store;
 use crate::ui::{
-    BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, action_with_icon, border_color,
-    cover_edit_scrim_button, cover_image, icons, radius_tier, shared_element_transition,
-    status_badge_reactive, surface_color, t, text_color_role,
+    BorderRole, ButtonKind, MotionToken, RadiusTier, SurfaceRole, TextRole, action_sm,
+    action_with_icon, border_color, cover_edit_scrim_button, cover_image, icons, radius_tier,
+    shared_element_transition, status_badge_reactive, surface_color, t, text_color_role,
+    trigger_layout_animation,
 };
 
 fn cover_card(is_mobile: bool, compact: bool) -> impl IntoElement {
@@ -48,12 +49,16 @@ fn cover_card(is_mobile: bool, compact: bool) -> impl IntoElement {
 }
 
 fn metadata_column(is_mobile: bool) -> impl IntoElement {
+    let brief_expanded = signal(false);
+
     view()
         .w_full()
         .min_w(px(0.0))
         .gap_3()
         .child(
             view()
+                .w_full()
+                .min_w(px(0.0))
                 .flex_row()
                 .items_center()
                 .flex_wrap()
@@ -61,6 +66,8 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
                 .child(
                     text(move || store::detail().map(|d| d.name).unwrap_or_default())
                         .role(AccessibilityRole::Header)
+                        .min_w(px(0.0))
+                        .flex_1()
                         .text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
@@ -146,10 +153,51 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
                     .and_then(|d| d.summary)
                     .is_some_and(|s| !s.trim().is_empty())
             },
-            || {
-                text(move || store::detail().and_then(|d| d.summary).unwrap_or_default())
-                    .text_sm()
-                    .text_color(move || theme().muted_foreground)
+            move || {
+                let has_long_summary = move || {
+                    store::detail().and_then(|d| d.summary).is_some_and(|s| {
+                        let tr = s.trim();
+                        tr.chars().count() > 72 || tr.contains('\n')
+                    })
+                };
+                view()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .gap_1()
+                    .child(dynamic(move || {
+                        let body = text(move || {
+                            store::detail().and_then(|d| d.summary).unwrap_or_default()
+                        })
+                        .w_full()
+                        .min_w(px(0.0))
+                        .text_sm()
+                        .text_color(move || theme().muted_foreground);
+                        if brief_expanded.get() {
+                            body.into_element()
+                        } else {
+                            body.number_of_lines(3).into_element()
+                        }
+                    }))
+                    .child(when(has_long_summary, move || {
+                        view()
+                            .test_id("detail-brief-toggle")
+                            .flex_row()
+                            .justify_end()
+                            .child(action_sm(
+                                ButtonKind::Ghost,
+                                move || {
+                                    SharedString::from(if brief_expanded.get() {
+                                        t("DetailBriefCollapse")
+                                    } else {
+                                        t("DetailBriefExpand")
+                                    })
+                                },
+                                move || {
+                                    trigger_layout_animation(MotionToken::Layout);
+                                    brief_expanded.update(|v| *v = !*v);
+                                },
+                            ))
+                    }))
             },
         ))
         .child(when(
@@ -253,21 +301,26 @@ fn meta_chip(
     value: impl Fn() -> String + 'static,
 ) -> impl IntoElement {
     view()
+        .min_w(px(0.0))
         .flex_row()
         .items_center()
         .gap_1()
         .child(
             text(label)
+                .flex_shrink_0()
                 .text_xs()
                 .text_color(move || text_color_role(TextRole::Secondary)),
         )
         .child(
             text(":")
+                .flex_shrink_0()
                 .text_xs()
                 .text_color(move || text_color_role(TextRole::Secondary)),
         )
         .child(
             text(value)
+                .min_w(px(0.0))
+                .number_of_lines(2)
                 .text_xs()
                 .tabular_nums()
                 .font_weight(FontWeight::MEDIUM)

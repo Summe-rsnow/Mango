@@ -83,10 +83,12 @@ pub use reader::{
 };
 pub use settings::{
     about_open, accent_color, add_root_dir, check_for_updates, close_behavior,
-    close_behavior_untracked, locale, manga_scroll_gap, reader_show_status_bar, remove_root_dir,
-    set_about_open, set_accent_color, set_auto_read_single, set_close_behavior, set_fit_mode,
-    set_locale, set_manga_scroll_gap, set_page_layout, set_reader_show_status_bar,
-    set_reading_mode, set_rtl, set_theme_mode, settings, theme_mode, toggle_locale, update_status,
+    close_behavior_untracked, library_mobile_cols, locale, manga_scroll_gap, motion_preference,
+    reader_orientation_lock, reader_show_status_bar, remove_root_dir, set_about_open,
+    set_accent_color, set_auto_read_single, set_close_behavior, set_fit_mode,
+    set_library_mobile_cols, set_locale, set_manga_scroll_gap, set_motion_preference,
+    set_page_layout, set_reader_orientation_lock, set_reader_show_status_bar, set_reading_mode,
+    set_rtl, set_theme_mode, settings, theme_mode, toggle_locale, update_status,
 };
 pub use state::{
     ContinueReadingInfo, DetailTransitionFallback, DetailTransitionKind, DetailTransitionTelemetry,
@@ -129,6 +131,7 @@ pub fn init_with_db_path(db_path: Option<PathBuf>) {
                 last_collection_sig().set(LastCollectionRoute(Route::Library));
             });
             loaded_settings.theme.apply();
+            bento::motion::set_motion_preference(loaded_settings.motion_preference);
             if !loaded_settings.accent_color.is_empty()
                 && !loaded_settings.accent_color.eq_ignore_ascii_case("default")
             {

@@ -1,10 +1,11 @@
 //! Database tables and domain data models.
 
+pub use bento::motion::MotionPreference;
 pub use bento::shell::{CloseBehavior, ThemeMode};
+pub use mochi::ReaderOrientationLock;
+pub use mochi::novel::{NovelColumns, NovelPageMode, NovelThemePreset};
 use redb::TableDefinition;
 use serde::{Deserialize, Serialize};
-
-use crate::novel::{NovelColumns, NovelPageMode, NovelThemePreset};
 
 /// Distinguishes local comic series from local novel books (`.epub` / `.txt`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -128,6 +129,9 @@ pub struct AppSettings {
     pub novel_paragraph_spacing: u32,
     pub novel_columns: NovelColumns,
     pub novel_convert_sc: bool,
+    pub motion_preference: MotionPreference,
+    pub library_mobile_cols: u8,
+    pub reader_orientation_lock: ReaderOrientationLock,
 }
 
 impl Default for AppSettings {
@@ -156,6 +160,9 @@ impl Default for AppSettings {
             novel_paragraph_spacing: 12,
             novel_columns: NovelColumns::Single,
             novel_convert_sc: false,
+            motion_preference: MotionPreference::default(),
+            library_mobile_cols: 2,
+            reader_orientation_lock: ReaderOrientationLock::default(),
         }
     }
 }

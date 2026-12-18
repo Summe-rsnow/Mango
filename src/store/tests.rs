@@ -226,4 +226,10 @@ fn mango_keymap_registry_defaults_reject_f11_detect_conflicts_and_roundtrip_json
         restored.effective_shortcut(keymap_actions::READER_TOGGLE_HUD),
         Some("ctrl+f")
     );
+
+    assert!(restored.unbind(keymap_actions::READER_TOGGLE_HUD).is_ok());
+    assert_eq!(
+        restored.effective_shortcut(keymap_actions::READER_TOGGLE_HUD),
+        None
+    );
 }

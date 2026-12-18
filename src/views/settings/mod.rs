@@ -1,0 +1,355 @@
+//! Settings screen: Reading Defaults, Appearance & Language, Desktop Keymap, Library Directories, and Formats.
+
+mod appearance;
+mod keymap;
+mod reader;
+
+use std::path::Path;
+
+use bento::shell::is_mobile_platform;
+use bento::ui::page_scroll_body_adaptive;
+use nsh_base::theme;
+use nsh_core::file_dialog::{FileFilter, OpenDialog};
+use nsh_core::prelude::*;
+
+use crate::store;
+use crate::ui::{
+    BorderRole, ButtonKind, IconKind, RadiusTier, SurfaceRole, TextRole, action, action_busy,
+    action_with_icon, border_color, card, divider, icon_action_with_tip, icons, radius_tier,
+    section_title_with_icon, setting_row, surface_color, t, text_color_role, text_field_reactive,
+};
+
+use appearance::appearance_language_card;
+use keymap::desktop_keymap_card;
+use reader::reading_defaults_card;
+
+pub(super) fn responsive_setting_row(
+    is_mobile: bool,
+    title: impl Fn() -> SharedString + Copy + 'static,
+    description: impl Fn() -> SharedString + Copy + 'static,
+    control: impl IntoElement,
+) -> impl IntoElement {
+    if is_mobile {
+        view()
+            .w_full()
+            .py_1()
+            .gap_2()
+            .child(
+                view()
+                    .w_full()
+                    .gap(px(2.0))
+                    .child(
+                        text(title)
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(move || theme().foreground),
+                    )
+                    .child(
+                        text(description)
+                            .text_xs()
+                            .text_color(move || theme().muted_foreground),
+                    ),
+            )
+            .child(
+                view()
+                    .w_full()
+                    .min_h(px(44.0))
+                    .justify_center()
+                    .child(control),
+            )
+            .into_element()
+    } else {
+        setting_row(title, description, control).into_element()
+    }
+}
+
+fn touch_wrap(is_mobile: bool, el: AnyElement) -> AnyElement {
+    if is_mobile {
+        view()
+            .min_h(px(44.0))
+            .justify_center()
+            .child(el)
+            .into_element()
+    } else {
+        el
+    }
+}
+
+/// Settings screen using adaptive form max-width (`ISSUE-011`).
+pub fn settings_screen() -> impl IntoElement {
+    let is_mobile = is_mobile_platform();
+
+    page_scroll_body_adaptive(
+        view()
+            .gap_5()
+            .child(when(
+                move || !is_mobile,
+                || {
+                    text(move || t("SettingsTitle"))
+                        .role(AccessibilityRole::Header)
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground)
+                },
+            ))
+            .child(reading_defaults_card(is_mobile))
+            .child(appearance_language_card(is_mobile))
+            .child(when(move || !is_mobile, desktop_keymap_card))
+            .child(library_directories_card(is_mobile))
+            .child(formats_about_card()),
+    )
+    .on_scroll(|e: &ScrollEvent| {
+        store::set_mobile_scroll_offset("settings", e.offset.y.0);
+    })
+}
+
+fn library_directories_card(is_mobile: bool) -> impl IntoElement {
+    let manual_dir = signal(String::new());
+
+    let import_btn = action_with_icon(
+        ButtonKind::Secondary,
+        icons::UPLOAD,
+        move || SharedString::from(t("SettingsImportFiles")),
+        || false,
+        || {
+            spawn(async move {
+                let dialog = OpenDialog::files().filter(FileFilter::new(
+                    t("DialogBookFilter"),
+                    ["cbz", "zip", "epub", "txt"],
+                ));
+                match pick_paths(dialog).await {
+                    Ok(Some(paths)) => store::import_book_files(paths),
+                    Ok(None) => {}
+                    Err(err) => store::notices().notify_bad(err),
+                }
+            });
+        },
+    );
+
+    let add_dir_btn = action_with_icon(
+        ButtonKind::Secondary,
+        icons::PLUS,
+        move || SharedString::from(t("SettingsAddDir")),
+        || false,
+        || {
+            spawn(async move {
+                match pick_paths(OpenDialog::folders()).await {
+                    Ok(Some(paths)) => {
+                        for p in paths {
+                            store::add_root_dir(p.to_string_lossy().into_owned());
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(err) => store::notices().notify_bad(err),
+                }
+            });
+        },
+    );
+
+    let scan_btn = action_busy(
+        ButtonKind::Primary,
+        move || {
+            SharedString::from(if store::is_scanning() {
+                t("LibraryStatusScanning")
+            } else {
+                t("LibraryRefresh")
+            })
+        },
+        store::is_scanning,
+        store::scan_library,
+    );
+
+    card()
+        .p_4()
+        .gap_3()
+        .child(
+            view()
+                .flex_row()
+                .flex_wrap()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(180.0))
+                        .gap_0p5()
+                        .child(section_title_with_icon(icons::FOLDER, move || {
+                            SharedString::from(t("SettingsDirs"))
+                        }))
+                        .child(
+                            text(move || t("SettingsDirsDesc"))
+                                .text_xs()
+                                .text_color(move || theme().muted_foreground),
+                        ),
+                )
+                .child(
+                    view()
+                        .flex_row()
+                        .flex_wrap()
+                        .items_center()
+                        .gap_2()
+                        .child(touch_wrap(is_mobile, import_btn.into_element()))
+                        .child(touch_wrap(is_mobile, add_dir_btn.into_element()))
+                        .child(touch_wrap(is_mobile, scan_btn.into_element())),
+                ),
+        )
+        .child(
+            view()
+                .flex_row()
+                .items_center()
+                .gap_2()
+                .child(
+                    view().flex_1().min_w(px(0.0)).child(
+                        text_field_reactive(
+                            move || manual_dir.get(),
+                            move || t("SettingsManualDirPlaceholder").to_owned(),
+                            move || SharedString::from(t("SettingsManualDirPlaceholder")),
+                            move |v| manual_dir.set(v.to_owned()),
+                        )
+                        .test_id("settings-manual-dir-input"),
+                    ),
+                )
+                .child(touch_wrap(
+                    is_mobile,
+                    action(
+                        ButtonKind::Secondary,
+                        move || SharedString::from(t("SettingsManualDirAdd")),
+                        move || {
+                            let raw = manual_dir.get_untracked();
+                            let trimmed = raw.trim();
+                            if !trimmed.is_empty() {
+                                store::add_root_dir(trimmed.to_owned());
+                                manual_dir.set(String::new());
+                            }
+                        },
+                    )
+                    .into_element(),
+                )),
+        )
+        .child(
+            when(
+                || store::settings().comic_root_dirs.is_empty(),
+                || {
+                    view()
+                        .p_3()
+                        .rounded(move || radius_tier(RadiusTier::Md))
+                        .border_1()
+                        .border_color(move || border_color(BorderRole::Subtle))
+                        .bg(move || surface_color(SurfaceRole::Inset))
+                        .child(
+                            text(move || t("SettingsDirsEmpty"))
+                                .text_xs()
+                                .text_color(move || text_color_role(TextRole::Secondary)),
+                        )
+                },
+            )
+            .otherwise(move || {
+                view().gap_2().child(each(
+                    || store::settings().comic_root_dirs,
+                    |dir| dir.clone(),
+                    move |dir_sig, _| {
+                        view()
+                            .px_3()
+                            .py_2()
+                            .min_h(px(if is_mobile { 44.0 } else { 36.0 }))
+                            .flex_row()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .rounded(move || radius_tier(RadiusTier::Md))
+                            .border_1()
+                            .border_color(move || border_color(BorderRole::Subtle))
+                            .bg(move || surface_color(SurfaceRole::Base))
+                            .child(
+                                view()
+                                    .flex_1()
+                                    .min_w(px(0.0))
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_2()
+                                    .child(icons::svg_icon(icons::FOLDER, 14.0, move || {
+                                        theme().muted_foreground
+                                    }))
+                                    .child(
+                                        text(move || dir_sig.get())
+                                            .flex_1()
+                                            .min_w(px(0.0))
+                                            .number_of_lines(1)
+                                            .text_xs()
+                                            .text_color(move || theme().foreground),
+                                    ),
+                            )
+                            .child(
+                                view()
+                                    .flex_row()
+                                    .items_center()
+                                    .gap_1()
+                                    .child(when(
+                                        move || !is_mobile,
+                                        move || {
+                                            icon_action_with_tip(
+                                                IconKind::Subtle,
+                                                icons::FOLDER_OPEN,
+                                                move || SharedString::from(t("SettingsOpenDir")),
+                                                move || SharedString::from(t("SettingsOpenDir")),
+                                                || false,
+                                                move || {
+                                                    let dir = dir_sig.get_untracked();
+                                                    if let Err(err) = bento::shell::open_directory(
+                                                        Path::new(&dir),
+                                                    ) {
+                                                        store::notices()
+                                                            .notify_bad(err.to_string());
+                                                    }
+                                                },
+                                            )
+                                        },
+                                    ))
+                                    .child(touch_wrap(
+                                        is_mobile,
+                                        icon_action_with_tip(
+                                            IconKind::Danger,
+                                            icons::TRASH,
+                                            move || SharedString::from(t("SettingsRemoveDir")),
+                                            move || SharedString::from(t("SettingsRemoveDir")),
+                                            || false,
+                                            move || {
+                                                let dir = dir_sig.get_untracked();
+                                                store::remove_root_dir(&dir);
+                                            },
+                                        )
+                                        .into_element(),
+                                    )),
+                            )
+                    },
+                ))
+            }),
+        )
+}
+
+fn formats_about_card() -> impl IntoElement {
+    card()
+        .p_4()
+        .gap_3()
+        .child(section_title_with_icon(icons::INFO, move || {
+            SharedString::from(t("SettingsFormats"))
+        }))
+        .child(
+            text(move || t("SettingsFormatsDesc"))
+                .text_xs()
+                .text_color(move || theme().muted_foreground),
+        )
+        .child(divider())
+        .child(setting_row(
+            move || SharedString::from(t("SettingsAbout")),
+            move || SharedString::from(t("SettingsAboutDesc")),
+            action_with_icon(
+                ButtonKind::Secondary,
+                icons::INFO,
+                move || SharedString::from(t("NavAbout")),
+                || false,
+                || store::set_about_open(true),
+            ),
+        ))
+}

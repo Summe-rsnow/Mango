@@ -1492,40 +1492,30 @@ fn desktop_keymap_ime_safety_modal_isolation_reader_actions_and_settings_rebind(
     app.press_key("escape")?;
     app.wait_for_gone("打开发布页 (GitHub Releases)", Duration::from_secs(2))?;
 
-    // `ctrl+,` opens Settings -> verify Keymap card + rebind + conflict + F11 guard + Escape recording cancel + Reset All.
+    // `ctrl+,` opens Settings -> verify Bento keycap recorder, toggle recording, unbind, & Reset All.
     app.press_key("ctrl+,")?;
     app.wait_for("应用内快捷键 (Keymap)")?;
-    assert!(app.screen().shows("Alt+Enter"));
+    assert!(app.screen().shows("Alt"));
+    assert!(app.screen().shows("Enter"));
 
-    // Attempt reserved F11 on `window.fullscreen` -> rejected without crash.
-    app.press("id:keymap-row-window.fullscreen >> 改绑")?;
-    app.wait_for("label:改绑 切换全屏")?;
-    // Escape while recording cancels recording without leaving Settings.
-    app.press_key("escape")?;
-    app.wait_for_gone("label:改绑 切换全屏", Duration::from_secs(2))?;
+    // Click recorder button for `window.fullscreen` to enter recording prompt, then click again to cancel.
+    app.press("id:keymap-row-window.fullscreen >> label:Alt+Enter")?;
+    app.wait_for("请按下快捷键，Esc 取消")?;
+    app.press("请按下快捷键，Esc 取消")?;
+    app.wait_for_gone("请按下快捷键，Esc 取消", Duration::from_secs(2))?;
     assert!(app.screen().shows("应用内快捷键 (Keymap)"));
 
-    app.press("id:keymap-row-window.fullscreen >> 改绑")?;
-    app.wait_for("label:改绑 切换全屏")?;
-    app.clear("label:改绑 切换全屏")?;
-    app.type_text("label:改绑 切换全屏", "f11")?;
-    app.press("id:keymap-row-window.fullscreen >> 应用")?;
-    app.wait_for("无效或系统保留快捷键：reserved OS shortcut `f11` (it toggles full screen)")?;
-    app.press("id:keymap-row-window.fullscreen >> 取消")?;
+    // Unbind `window.fullscreen` -> shows `未设置`, then Reset All restores keycaps.
+    app.press("id:keymap-row-window.fullscreen >> label:清除快捷键")?;
+    app.wait_for("未设置")?;
 
-    // Conflict detection & replace conflict: try binding `search.focus` to `ctrl+,`.
-    app.press("id:keymap-row-search.focus >> 改绑")?;
-    app.clear("label:改绑 聚焦搜索框")?;
-    app.type_text("label:改绑 聚焦搜索框", "ctrl+,")?;
-    app.press("id:keymap-row-search.focus >> 应用")?;
-    app.wait_for("替换冲突")?;
-    app.press("替换冲突")?;
-    app.wait_for_gone("替换冲突", Duration::from_secs(2))?;
-    assert!(app.screen().shows("未绑定"));
-
-    // Reset all defaults restores `Ctrl+,` / `Ctrl+F`.
+    // Reset all defaults restores `Alt+Enter`.
     app.press("恢复全部默认")?;
-    app.wait_for_gone("未绑定", Duration::from_secs(2))?;
+    app.wait_for_gone("未设置", Duration::from_secs(2))?;
+    assert!(
+        app.screen()
+            .matches("id:keymap-row-window.fullscreen >> label:Alt+Enter")?
+    );
 
     // `ctrl+f` from Settings navigates to Library & focuses search input; test IME composition safety (`When::Auto`).
     app.press_key("ctrl+f")?;

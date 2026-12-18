@@ -43,9 +43,7 @@ pub use detail::{
 };
 pub use keymap::{
     KEYMAP_STORAGE_KEY, build_mango_keymap_registry, desktop_keymap, desktop_keymap_label,
-    is_keymap_recording, rebind_desktop_shortcut, replace_desktop_shortcut_conflicts,
-    reset_all_desktop_shortcuts, reset_desktop_shortcut, set_keymap_recording,
-    unbind_desktop_shortcut,
+    is_keymap_recording, persist_desktop_keymap, reset_all_desktop_shortcuts, set_keymap_recording,
 };
 pub use library::{
     all_series, batch_set_status, batch_toggle_favorite, clear_selection, exit_select_mode,

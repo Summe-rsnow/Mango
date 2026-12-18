@@ -1,8 +1,7 @@
 //! Desktop Keymap registry, `mango.keymap.v1` persistence, and recording state for Mango.
 
 use bento::keymap::{
-    DesktopKeymap, KeymapAction, KeymapRebindError, KeymapRegistry, KeymapScope, PersistedKeymap,
-    actions,
+    DesktopKeymap, KeymapAction, KeymapRegistry, KeymapScope, PersistedKeymap, actions,
 };
 use nsh_core::prelude::*;
 use nsh_core::storage::Storage;
@@ -107,7 +106,8 @@ pub(super) fn load_persisted_keymap(db: Option<&Database>) {
     }
 }
 
-fn persist_keymap() {
+/// Persists current desktop shortcut overrides to Storage and redb (`mango.keymap.v1`).
+pub fn persist_desktop_keymap() {
     match desktop_keymap().to_persisted().to_json_string() {
         Ok(json) => {
             if let Err(err) = Storage::set_item(KEYMAP_STORAGE_KEY, json.clone()) {
@@ -129,44 +129,10 @@ pub fn desktop_keymap_label(action_id: &str) -> Option<String> {
     desktop_keymap().display_label(action_id)
 }
 
-/// Validates and rebinds `action_id` to `new_shortcut`, persisting overrides under `mango.keymap.v1`.
-pub fn rebind_desktop_shortcut(
-    action_id: &str,
-    new_shortcut: &str,
-) -> Result<(), KeymapRebindError> {
-    desktop_keymap().rebind(action_id, new_shortcut)?;
-    persist_keymap();
-    Ok(())
-}
-
-/// Unbinds any conflicting overlapping-scope actions, binds `action_id`, and persists.
-pub fn replace_desktop_shortcut_conflicts(
-    action_id: &str,
-    new_shortcut: &str,
-) -> Result<Vec<String>, KeymapRebindError> {
-    let displaced = desktop_keymap().rebind_replacing_conflicts(action_id, new_shortcut)?;
-    persist_keymap();
-    Ok(displaced)
-}
-
-/// Explicitly unbinds `action_id` and persists.
-pub fn unbind_desktop_shortcut(action_id: &str) -> Result<(), KeymapRebindError> {
-    desktop_keymap().unbind(action_id)?;
-    persist_keymap();
-    Ok(())
-}
-
-/// Restores `action_id` to its default shortcut and persists.
-pub fn reset_desktop_shortcut(action_id: &str) -> Result<(), KeymapRebindError> {
-    desktop_keymap().reset_action(action_id)?;
-    persist_keymap();
-    Ok(())
-}
-
 /// Restores all desktop shortcuts to defaults and persists.
 pub fn reset_all_desktop_shortcuts() {
     desktop_keymap().reset_all();
-    persist_keymap();
+    persist_desktop_keymap();
     let loc = locale_sig().get_untracked().0;
     notices().notify_info(i18n::t(loc, "NoticeKeymapResetAll"));
 }

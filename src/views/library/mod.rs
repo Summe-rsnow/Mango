@@ -3,6 +3,7 @@
 
 mod cards;
 
+use bento::responsive::{CardGridSpec, grid_columns_and_width_for};
 use bento::shell::{
     LayoutMetrics, ViewportClass, bottom_scroll_clearance, page_horizontal_padding,
 };
@@ -34,13 +35,14 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
     let scroll_y = signal(0.0_f32);
     let compact =
         computed(move || ViewportClass::from_width(viewport_w.get(), is_mobile).is_compact());
+    let grid_spec = CardGridSpec::media(is_mobile);
     let cols = computed(move || {
         let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
-        metrics.grid_columns_and_width(inner_w).0
+        grid_columns_and_width_for(inner_w, grid_spec).0
     });
     let card_w = computed(move || {
         let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
-        metrics.compute_card_width(inner_w)
+        grid_columns_and_width_for(inner_w, grid_spec).1
     });
     let scroll_key = if is_favorites { "favorites" } else { "library" };
     let search_ref = element_ref();

@@ -12,8 +12,22 @@ pub mod store;
 pub mod ui;
 pub mod views;
 
-use bento::ui::{surface_color, text_color_role, SurfaceRole, TextRole};
+/// Poison-tolerant wrapper around [`std::sync::Mutex`] replacing `parking_lot::Mutex`.
+#[derive(Debug, Default)]
+pub(crate) struct SyncMutex<T>(std::sync::Mutex<T>);
+
+impl<T> SyncMutex<T> {
+    pub(crate) const fn new(value: T) -> Self {
+        Self(std::sync::Mutex::new(value))
+    }
+
+    pub(crate) fn lock(&self) -> std::sync::MutexGuard<'_, T> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 use bento::AppMeta;
+use bento::ui::{SurfaceRole, TextRole, surface_color, text_color_role};
 use nsh_core::prelude::*;
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");

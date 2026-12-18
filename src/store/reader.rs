@@ -6,11 +6,11 @@ use std::rc::Rc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use mochi::image_cache::{
-    save_page_bytes_dialog, save_page_bytes_to_dirs, suggested_page_filename, SavePageError,
-    SavePageOutcome,
-};
 use mochi::ReaderImageHooks;
+use mochi::image_cache::{
+    SavePageError, SavePageOutcome, save_page_bytes_dialog, save_page_bytes_to_dirs,
+    suggested_page_filename,
+};
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 
@@ -66,11 +66,7 @@ pub fn compute_display_page(page_index: usize, image_count: usize, is_double: bo
 
 /// Resolves a 1-based page jump input string into a clamped 0-based page index,
 /// aligning to spread start (`even` index) when `is_double` is active.
-pub fn resolve_jump_page_index(
-    raw: &str,
-    total_images: usize,
-    is_double: bool,
-) -> Option<usize> {
+pub fn resolve_jump_page_index(raw: &str, total_images: usize, is_double: bool) -> Option<usize> {
     if total_images == 0 {
         return None;
     }
@@ -326,12 +322,7 @@ pub fn reader_chapter_index() -> usize {
 
 pub fn reader_current_chapter_name() -> String {
     let idx = reader_chapter_idx_sig().get().0;
-    reader_chapters_sig().with(|chs| {
-        chs.0
-            .get(idx)
-            .map(|c| c.name.clone())
-            .unwrap_or_default()
-    })
+    reader_chapters_sig().with(|chs| chs.0.get(idx).map(|c| c.name.clone()).unwrap_or_default())
 }
 
 pub fn reader_has_prev_chapter() -> bool {
@@ -836,5 +827,6 @@ pub fn reader_image_hooks() -> ReaderImageHooks {
                 }
             });
         })),
+        ..Default::default()
     }
 }

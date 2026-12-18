@@ -10,14 +10,14 @@ use bento::shell::{
 };
 use bento::updater::UpdateStatus;
 use nsh_base::theme;
-use nsh_core::element::desktop::{quit, set_tray, tray, MenuItem, WindowRef};
+use nsh_core::element::desktop::{MenuItem, WindowRef, quit, set_tray, tray};
 use nsh_core::prelude::*;
 
 use crate::i18n;
 use crate::store::{self, Route};
 use crate::ui::{
-    color, icon_action_spinning_with_tip, icons, locale_pill_button, sidebar_nav_item_reactive,
-    status_badge, t, IconKind, ValueTone,
+    IconKind, ValueTone, color, icon_action_spinning_with_tip, icons, locale_pill_button,
+    sidebar_nav_item_reactive, status_badge, t,
 };
 
 use super::{mobile, workspace};
@@ -131,10 +131,8 @@ pub(super) fn install_desktop_hooks(
                     store::reader_prev_page();
                 }
             }
-            keymap_actions::READER_TOGGLE_HUD => {
-                if store::route().is_reader() {
-                    store::toggle_reader_hud();
-                }
+            keymap_actions::READER_TOGGLE_HUD if store::route().is_reader() => {
+                store::toggle_reader_hud();
             }
             _ => {}
         },
@@ -246,7 +244,10 @@ fn sidebar() -> impl IntoElement {
         ))
 }
 
-pub(super) fn expanded_shell(is_mobile: bool, mobile_search_open: Signal<bool>) -> impl IntoElement {
+pub(super) fn expanded_shell(
+    is_mobile: bool,
+    mobile_search_open: Signal<bool>,
+) -> impl IntoElement {
     view()
         .flex_1()
         .child(when(move || !is_mobile, title_bar))

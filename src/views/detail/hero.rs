@@ -8,9 +8,9 @@ use crate::db::models::{MediaKind, ReadingStatus};
 use crate::i18n;
 use crate::store;
 use crate::ui::{
-    action_with_icon, border_color, cover_edit_scrim_button, cover_image, icons, radius_tier,
-    shared_element_transition, status_badge_reactive, surface_color, t, text_color_role,
-    BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole,
+    BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, action_with_icon, border_color,
+    cover_edit_scrim_button, cover_image, icons, radius_tier, shared_element_transition,
+    status_badge_reactive, surface_color, t, text_color_role,
 };
 
 fn cover_card(is_mobile: bool, compact: bool) -> impl IntoElement {
@@ -59,13 +59,11 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
                 .flex_wrap()
                 .gap_2()
                 .child(
-                    text(move || {
-                        store::detail().map(|d| d.name).unwrap_or_default()
-                    })
-                    .role(AccessibilityRole::Header)
-                    .text_xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(move || theme().foreground),
+                    text(move || store::detail().map(|d| d.name).unwrap_or_default())
+                        .role(AccessibilityRole::Header)
+                        .text_xl()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || theme().foreground),
                 )
                 .child(status_badge_reactive(|| {
                     store::detail()
@@ -149,13 +147,9 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
                     .is_some_and(|s| !s.trim().is_empty())
             },
             || {
-                text(move || {
-                    store::detail()
-                        .and_then(|d| d.summary)
-                        .unwrap_or_default()
-                })
-                .text_sm()
-                .text_color(move || theme().muted_foreground)
+                text(move || store::detail().and_then(|d| d.summary).unwrap_or_default())
+                    .text_sm()
+                    .text_color(move || theme().muted_foreground)
             },
         ))
         .child(when(
@@ -168,26 +162,20 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
                         let Some(prog) = store::detail_progress() else {
                             return SharedString::from(t("ContinueReading"));
                         };
-                        let (is_novel, ch_info) =
-                            store::detail().map_or((false, None), |d| {
-                                let novel = d.media_kind == MediaKind::Novel;
-                                let ch = d
-                                    .chapters
-                                    .into_iter()
-                                    .find(|c| c.path == prog.chapter_path);
-                                (novel, ch)
-                            });
+                        let (is_novel, ch_info) = store::detail().map_or((false, None), |d| {
+                            let novel = d.media_kind == MediaKind::Novel;
+                            let ch = d.chapters.into_iter().find(|c| c.path == prog.chapter_path);
+                            (novel, ch)
+                        });
                         if is_novel {
                             let label = match ch_info {
                                 Some(ch) => match i18n::novel_progress(
                                     prog.page_index as usize,
                                     ch.image_count as usize,
                                 ) {
-                                    Some(pct) => format!(
-                                        "{}: {} · {pct}",
-                                        t("ContinueReading"),
-                                        ch.name
-                                    ),
+                                    Some(pct) => {
+                                        format!("{}: {} · {pct}", t("ContinueReading"), ch.name)
+                                    }
                                     None => {
                                         format!("{}: {}", t("ContinueReading"), ch.name)
                                     }
@@ -212,10 +200,7 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
                                 prog.page_index as usize + 1,
                             ),
                         };
-                        SharedString::from(format!(
-                            "{}: {page_str}",
-                            t("ContinueReading")
-                        ))
+                        SharedString::from(format!("{}: {page_str}", t("ContinueReading")))
                     },
                     || false,
                     || {
@@ -252,7 +237,12 @@ pub(super) fn hero_section(is_mobile: bool, compact: Memo<bool>) -> impl IntoEle
                 .items_start()
                 .gap_6()
                 .child(cover_card(is_mobile, false))
-                .child(view().flex_1().min_w(px(0.0)).child(metadata_column(is_mobile)))
+                .child(
+                    view()
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .child(metadata_column(is_mobile)),
+                )
                 .into_element()
         }
     })

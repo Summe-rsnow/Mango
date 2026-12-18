@@ -9,7 +9,8 @@ mod mobile;
 mod workspace;
 
 use bento::shell::{
-    confirm_close_dialog, is_mobile_platform, mobile_aware_notice_overlay, ViewportClass,
+    NoticePosition, ViewportClass, confirm_close_dialog, is_mobile_platform,
+    mobile_aware_notice_overlay_at,
 };
 use bento::ui::action_sheet;
 use nsh_base::theme;
@@ -129,13 +130,11 @@ pub fn screen() -> impl IntoElement {
                         }
                     })
                     .child(
-                        nsh_base::nav_page()
-                            .hidden()
-                            .status_bar(
-                                StatusBarSetting::default()
-                                    .hidden(true)
-                                    .foreground(StatusBarStyle::Light),
-                            ),
+                        nsh_base::nav_page().hidden().status_bar(
+                            StatusBarSetting::default()
+                                .hidden(true)
+                                .foreground(StatusBarStyle::Light),
+                        ),
                     )
                     .child(
                         when(is_novel_reader, move || {
@@ -145,8 +144,10 @@ pub fn screen() -> impl IntoElement {
                     )
             })
             .otherwise(move || {
-                when(compact_nav, move || mobile::compact_shell(mobile_search_open))
-                    .otherwise(move || desktop::expanded_shell(is_mobile, mobile_search_open))
+                when(compact_nav, move || {
+                    mobile::compact_shell(mobile_search_open)
+                })
+                .otherwise(move || desktop::expanded_shell(is_mobile, mobile_search_open))
             }),
         )
         // Global mobile action sheet layer
@@ -161,10 +162,16 @@ pub fn screen() -> impl IntoElement {
                 view().into_element()
             }
         }))
-        // Floating notices overlay (lifts clear of mobile floating dock and gesture bar)
-        .child(mobile_aware_notice_overlay(&store::notices(), move || {
-            !any_modal_open() && !is_reader()
-        }))
+        // Floating notices overlay (bottom above floating dock on mobile so top bar stays unobstructed)
+        .child(mobile_aware_notice_overlay_at(
+            &store::notices(),
+            if is_mobile {
+                NoticePosition::Bottom
+            } else {
+                NoticePosition::Top
+            },
+            move || !any_modal_open() && !is_reader(),
+        ))
         .child(dialogs::about_dialog_overlay())
         .child(dialogs::quick_edit_dialog_overlay())
         .child(dialogs::cover_picker_dialog_overlay())

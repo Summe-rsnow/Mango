@@ -215,9 +215,7 @@ pub fn save_keymap_json(db: &Database, json: &str) -> Result<(), String> {
     let tx = db.begin_write().map_err(map_err)?;
     {
         let mut table = tx.open_table(SETTINGS_TABLE).map_err(map_err)?;
-        table
-            .insert("mango.keymap.v1", json)
-            .map_err(map_err)?;
+        table.insert("mango.keymap.v1", json).map_err(map_err)?;
     }
     tx.commit().map_err(map_err)?;
     Ok(())
@@ -563,7 +561,9 @@ mod tests {
         custom.theme = ThemeMode::Dark;
         custom.sort_key = SortKey::Status;
         custom.sort_asc = false;
-        custom.comic_root_dirs.push(dir.path().to_string_lossy().into_owned());
+        custom
+            .comic_root_dirs
+            .push(dir.path().to_string_lossy().into_owned());
         save_settings(&db, &custom).unwrap();
         assert_eq!(get_settings(&db).unwrap(), custom);
 
@@ -603,7 +603,10 @@ mod tests {
         };
         save_reading_progress(&db, &prog, true).unwrap();
         assert_eq!(
-            get_reading_progress(&db, &series_path).unwrap().unwrap().page_index,
+            get_reading_progress(&db, &series_path)
+                .unwrap()
+                .unwrap()
+                .page_index,
             4
         );
         assert_eq!(
@@ -634,7 +637,9 @@ mod tests {
         struct FailingSerialize;
         impl serde::Serialize for FailingSerialize {
             fn serialize<S: serde::Serializer>(&self, _serializer: S) -> Result<S::Ok, S::Error> {
-                Err(serde::ser::Error::custom("intentional test serialization error"))
+                Err(serde::ser::Error::custom(
+                    "intentional test serialization error",
+                ))
             }
         }
         let err = to_bytes(&FailingSerialize).unwrap_err();

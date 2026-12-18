@@ -9,7 +9,7 @@ use crate::db::models::ChapterSummary;
 use crate::novel::NovelBlock;
 use crate::scanner::archive;
 
-use super::{is_txt, ScannedNovel};
+use super::{ScannedNovel, is_txt};
 
 pub(super) static CHAPTER_HEADING_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -95,14 +95,20 @@ pub(super) fn split_txt_into_chapters(raw: &str, fallback_title: &str) -> Vec<(S
             buf.push('\n');
             chars += line.chars().count();
             if chars >= 10_000 {
-                chapters.push((format!("{fallback_title} ({part_idx})"), buf.trim().to_owned()));
+                chapters.push((
+                    format!("{fallback_title} ({part_idx})"),
+                    buf.trim().to_owned(),
+                ));
                 buf.clear();
                 chars = 0;
                 part_idx += 1;
             }
         }
         if !buf.trim().is_empty() {
-            chapters.push((format!("{fallback_title} ({part_idx})"), buf.trim().to_owned()));
+            chapters.push((
+                format!("{fallback_title} ({part_idx})"),
+                buf.trim().to_owned(),
+            ));
         }
     }
 

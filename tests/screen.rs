@@ -11,8 +11,8 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use nsh_app_mango::{shell, store};
@@ -256,7 +256,9 @@ fn start_isolated_with(
     root_dir: Option<String>,
     wait_label: &str,
 ) -> Result<TestApp, String> {
-    start_isolated_with_clock(os, idiom, width, height, db_path, root_dir, wait_label, false)
+    start_isolated_with_clock(
+        os, idiom, width, height, db_path, root_dir, wait_label, false,
+    )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -275,8 +277,8 @@ fn start_isolated_with_clock(
         Some(TestLaunchConfig { db_path, root_dir });
     LAST_BACK_HANDLED.store(false, Ordering::SeqCst);
 
-    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json")))
-        .map_err(|e| e.to_string())?;
+    let tokens =
+        nsh_base::tokens_of(Some(include_str!("../theme.json"))).map_err(|e| e.to_string())?;
     let mut cfg = EngineConfig::new(Root::of::<IsolatedMangoApp>().tokens(tokens));
     cfg.viewport = Size::new(Points(width), Points(height));
     cfg.environment.os = os;
@@ -338,9 +340,7 @@ fn make_valid_png(rgb: [u8; 3]) -> Vec<u8> {
     let mut raw = Vec::new();
     for _ in 0..height {
         raw.push(0); // filter type 0
-        for _ in 0..width {
-            raw.extend_from_slice(&rgb);
-        }
+        raw.extend(std::iter::repeat_n(rgb, width as usize).flatten());
     }
 
     let len = raw.len() as u16;
@@ -461,11 +461,12 @@ fn shell_sidebar_locale_switch_theme_and_about_dialog() -> Result<(), String> {
 
     // Open About dialog from brand pill and close it
     app.press("label:关于 Mango")?;
-    app.wait_for("版本更新")?;
+    app.wait_for("开源协议")?;
     assert!(app.screen().shows("Summe-rsnow/Mango"));
+    assert!(app.screen().shows("打开发布页 (GitHub Releases)"));
     assert!(app.screen().shows(concat!("v", env!("CARGO_PKG_VERSION"))));
     app.press("关闭")?;
-    app.wait_for_gone("版本更新", Duration::from_secs(2))?;
+    app.wait_for_gone("打开发布页 (GitHub Releases)", Duration::from_secs(2))?;
 
     // Switch themes
     app.press("label:深色模式")?;
@@ -496,21 +497,22 @@ fn shell_sidebar_locale_switch_theme_and_about_dialog() -> Result<(), String> {
     assert!(app.screen().shows("Language"));
 
     // Verify Bento title-bar theme buttons and About dialog translate live into English
-    app.press("label:Dark")?;
-    app.press("label:Light")?;
-    app.press("label:System")?;
+    app.press("label:Dark >> nth=0")?;
+    app.press("label:Light >> nth=0")?;
+    app.press("label:System >> nth=0")?;
     app.press("label:About")?;
-    app.wait_for("Updates")?;
-    assert!(app.screen().shows("Lightweight, high-performance native local comic reader"));
+    app.wait_for("Open GitHub Releases")?;
+    assert!(
+        app.screen()
+            .shows("Lightweight, high-performance native local comic reader")
+    );
     assert!(app.screen().shows("Version"));
     assert!(app.screen().shows("License"));
     assert!(app.screen().shows("Repository"));
-    assert!(app.screen().shows("Check for updates"));
-    assert!(app.screen().shows("Open GitHub Releases"));
-    assert!(!app.screen().shows("版本更新"));
+    assert!(!app.screen().shows("打开发布页 (GitHub Releases)"));
     assert!(!app.screen().shows("轻量高性能原生本地漫画与小说阅读器"));
     app.press("Close")?;
-    app.wait_for_gone("Updates", Duration::from_secs(2))?;
+    app.wait_for_gone("Open GitHub Releases", Duration::from_secs(2))?;
 
     app.press("label:Library")?;
     app.wait_for("Comic Series")?;
@@ -524,10 +526,10 @@ fn shell_sidebar_locale_switch_theme_and_about_dialog() -> Result<(), String> {
     assert!(app.screen().shows("设置"));
     assert!(app.screen().shows("尚未配置漫画目录"));
     app.press("label:关于")?;
-    app.wait_for("版本更新")?;
+    app.wait_for("打开发布页 (GitHub Releases)")?;
     assert!(app.screen().shows("轻量高性能原生本地漫画与小说阅读器"));
     app.press("关闭")?;
-    app.wait_for_gone("版本更新", Duration::from_secs(2))?;
+    app.wait_for_gone("打开发布页 (GitHub Releases)", Duration::from_secs(2))?;
 
     Ok(())
 }
@@ -1045,7 +1047,8 @@ fn novel_detail_renders_chapter_list_and_char_counts() -> Result<(), String> {
     let root_dir = dir.path().join("novels");
     std::fs::create_dir_all(&root_dir).expect("create novels root");
 
-    let sample_txt = "序章 起始\n这是序章的正文内容，用于测试小说章节列表。\n第一章 启程\n踏上新的旅途。";
+    let sample_txt =
+        "序章 起始\n这是序章的正文内容，用于测试小说章节列表。\n第一章 启程\n踏上新的旅途。";
     std::fs::write(root_dir.join("测试轻小说.txt"), sample_txt).unwrap();
 
     let root_str = root_dir.to_string_lossy().into_owned();
@@ -1297,10 +1300,7 @@ fn shared_element_x_bidirectional_and_n_i_fallbacks() -> Result<(), String> {
     let lib = create_temp_library();
     // Add extra series so scrolling pushes row 0 offscreen for SourceOffscreen test
     for idx in 1..=14 {
-        let extra_ch = lib
-            .root_dir
-            .join(format!("Series {idx:02}"))
-            .join("Ch 01");
+        let extra_ch = lib.root_dir.join(format!("Series {idx:02}")).join("Ch 01");
         std::fs::create_dir_all(&extra_ch).unwrap();
         std::fs::write(extra_ch.join("01.png"), make_valid_png([90, 120, 180])).unwrap();
     }
@@ -1321,16 +1321,24 @@ fn shared_element_x_bidirectional_and_n_i_fallbacks() -> Result<(), String> {
     assert_eq!(enter_tel.kind, store::DetailTransitionKind::SharedElement);
     assert_eq!(enter_tel.fallback, store::DetailTransitionFallback::None);
     assert!(!enter_tel.in_flight);
-    assert!(enter_tel
-        .shared_key
-        .as_deref()
-        .is_some_and(|k| k.starts_with("mango:cover:library:")));
+    assert!(
+        enter_tel
+            .shared_key
+            .as_deref()
+            .is_some_and(|k| k.starts_with("mango:cover:library:"))
+    );
 
     app.press("返回")?;
     app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
     let back_tel = store::detail_transition_telemetry();
-    assert_eq!(back_tel.back_kind, store::DetailTransitionKind::SharedElement);
-    assert_eq!(back_tel.back_fallback, store::DetailTransitionFallback::None);
+    assert_eq!(
+        back_tel.back_kind,
+        store::DetailTransitionKind::SharedElement
+    );
+    assert_eq!(
+        back_tel.back_fallback,
+        store::DetailTransitionFallback::None
+    );
 
     // 2. Mid-flight back interruption (<300ms) falls back to `N` with zero ghost layers
     app.pause_clock()?;
@@ -1357,7 +1365,10 @@ fn shared_element_x_bidirectional_and_n_i_fallbacks() -> Result<(), String> {
     app.wait_for("id:detail-hero-cover")?;
     let rm_tel = store::detail_transition_telemetry();
     assert_eq!(rm_tel.kind, store::DetailTransitionKind::Instant);
-    assert_eq!(rm_tel.fallback, store::DetailTransitionFallback::ReducedMotion);
+    assert_eq!(
+        rm_tel.fallback,
+        store::DetailTransitionFallback::ReducedMotion
+    );
     assert_eq!(rm_tel.shared_key, None);
     app.press("返回")?;
     app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
@@ -1391,7 +1402,10 @@ fn shared_element_x_bidirectional_and_n_i_fallbacks() -> Result<(), String> {
     app.wait_for("id:detail-hero-cover")?;
     let dup_tel = store::detail_transition_telemetry();
     assert_eq!(dup_tel.kind, store::DetailTransitionKind::Navigation);
-    assert_eq!(dup_tel.fallback, store::DetailTransitionFallback::DuplicateId);
+    assert_eq!(
+        dup_tel.fallback,
+        store::DetailTransitionFallback::DuplicateId
+    );
     assert_eq!(dup_tel.shared_key, None);
     app.press("返回")?;
     app.wait_for_gone("id:detail-hero-cover", Duration::from_secs(2))?;
@@ -1459,8 +1473,8 @@ fn mochi_reader_image_hooks_chapter_cancel_priority_and_background_trim() -> Res
 }
 
 #[test]
-fn desktop_keymap_ime_safety_modal_isolation_reader_actions_and_settings_rebind(
-) -> Result<(), String> {
+fn desktop_keymap_ime_safety_modal_isolation_reader_actions_and_settings_rebind()
+-> Result<(), String> {
     let lib = create_temp_library();
     let root_str = lib.root_dir.to_string_lossy().into_owned();
     let mut app = start_isolated(lib.db_path.clone(), Some(root_str))?;
@@ -1471,12 +1485,12 @@ fn desktop_keymap_ime_safety_modal_isolation_reader_actions_and_settings_rebind(
 
     // Modal isolation: About dialog blocks underlying Global/Page shortcuts (`ctrl+,` / `ctrl+f`).
     app.press("label:关于 Mango")?;
-    app.wait_for("版本更新")?;
+    app.wait_for("打开发布页 (GitHub Releases)")?;
     app.press_key("ctrl+,")?;
-    assert!(app.screen().shows("版本更新"));
+    assert!(app.screen().shows("打开发布页 (GitHub Releases)"));
     assert!(!app.screen().shows("应用内快捷键 (Keymap)"));
     app.press_key("escape")?;
-    app.wait_for_gone("版本更新", Duration::from_secs(2))?;
+    app.wait_for_gone("打开发布页 (GitHub Releases)", Duration::from_secs(2))?;
 
     // `ctrl+,` opens Settings -> verify Keymap card + rebind + conflict + F11 guard + Escape recording cancel + Reset All.
     app.press_key("ctrl+,")?;

@@ -9,6 +9,10 @@
   "theme": "theme.json",
   "rust": ".",
   "root": "App",
+  "android": {
+    "minSdk": 33,
+    "extractNativeLibs": false
+  },
   "window": {
     "minSize": {
       "width": 900,

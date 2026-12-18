@@ -41,36 +41,16 @@ fn sample_series() -> Vec<SeriesSummary> {
 fn filters_searches_and_sorts_naturally() {
     let items = sample_series();
 
-    let sorted = filter_and_sort_series(
-        &items,
-        false,
-        LibraryFilter::All,
-        "",
-        SortKey::Name,
-        true,
-    );
+    let sorted = filter_and_sort_series(&items, false, LibraryFilter::All, "", SortKey::Name, true);
     let names: Vec<&str> = sorted.iter().map(|s| s.name.as_str()).collect();
     assert_eq!(names, vec!["Alpha", "Vol 2", "Vol 10"]);
 
-    let favs = filter_and_sort_series(
-        &items,
-        true,
-        LibraryFilter::All,
-        "vol",
-        SortKey::Name,
-        true,
-    );
+    let favs = filter_and_sort_series(&items, true, LibraryFilter::All, "vol", SortKey::Name, true);
     assert_eq!(favs.len(), 1);
     assert_eq!(favs[0].name, "Vol 2");
 
-    let by_status = filter_and_sort_series(
-        &items,
-        false,
-        LibraryFilter::All,
-        "",
-        SortKey::Status,
-        true,
-    );
+    let by_status =
+        filter_and_sort_series(&items, false, LibraryFilter::All, "", SortKey::Status, true);
     assert_eq!(by_status[0].status, ReadingStatus::WantToRead);
     assert_eq!(by_status[1].status, ReadingStatus::OnHold);
     assert_eq!(by_status[2].status, ReadingStatus::Completed);
@@ -166,9 +146,8 @@ fn copy_import_files_sanitizes_filters_and_handles_collisions() {
 
     // Importing a file already inside `lib_dir` does not duplicate it
     let existing = lib_dir.join("Vol 01.cbz");
-    let (imported3, _) =
-        library::copy_import_files_into(std::slice::from_ref(&existing), &lib_dir)
-            .expect("in-place import succeeds");
+    let (imported3, _) = library::copy_import_files_into(std::slice::from_ref(&existing), &lib_dir)
+        .expect("in-place import succeeds");
     assert_eq!(imported3, 1);
     assert!(!lib_dir.join("Vol 01 (2).cbz").exists());
 }
@@ -176,7 +155,7 @@ fn copy_import_files_sanitizes_filters_and_handles_collisions() {
 #[test]
 fn mango_keymap_registry_defaults_reject_f11_detect_conflicts_and_roundtrip_json() {
     use bento::keymap::{
-        actions as keymap_actions, KeymapRebindError, PersistedKeymap, ShortcutValidationError,
+        KeymapRebindError, PersistedKeymap, ShortcutValidationError, actions as keymap_actions,
     };
     use nsh_core::platform::Os;
 
@@ -234,9 +213,10 @@ fn mango_keymap_registry_defaults_reject_f11_detect_conflicts_and_roundtrip_json
     ));
 
     // Reader page scope does NOT conflict with Page("main").
-    assert!(reg
-        .rebind(keymap_actions::READER_TOGGLE_HUD, "ctrl+f", os)
-        .is_ok());
+    assert!(
+        reg.rebind(keymap_actions::READER_TOGGLE_HUD, "ctrl+f", os)
+            .is_ok()
+    );
 
     let json = reg.to_persisted().to_json_string().unwrap();
     let parsed = PersistedKeymap::from_json_str(&json).unwrap();

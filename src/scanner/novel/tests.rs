@@ -46,7 +46,13 @@ fn txt_file_and_folder_scan_and_load_chapters() {
     let folder_scanned = scan_txt_folder(folder.to_str().unwrap()).expect("folder scan");
     assert_eq!(folder_scanned.name, "FolderNovel");
     assert_eq!(folder_scanned.chapters.len(), 2);
-    assert!(folder_scanned.cover_path.as_deref().unwrap().ends_with("cover.png"));
+    assert!(
+        folder_scanned
+            .cover_path
+            .as_deref()
+            .unwrap()
+            .ends_with("cover.png")
+    );
     let loaded = load_novel_chapter(&folder_scanned.chapters[0].path).expect("load folder ch");
     assert!(matches!(&loaded[0], NovelBlock::Heading { text, .. } if text == "01"));
     assert!(matches!(&loaded[1], NovelBlock::Paragraph { text, .. } if text == "第一段内容。"));

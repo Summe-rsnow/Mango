@@ -92,13 +92,21 @@ pub fn pages_count(locale: Locale, count: u32) -> String {
 pub fn page_progress(locale: Locale, current: usize, total: usize) -> String {
     let cur = current.to_string();
     let tot = total.to_string();
-    tf(locale, "PageProgress", &[("current", &cur), ("total", &tot)])
+    tf(
+        locale,
+        "PageProgress",
+        &[("current", &cur), ("total", &tot)],
+    )
 }
 
 pub fn scan_complete_msg(locale: Locale, added: usize, total: usize) -> String {
     let add_s = added.to_string();
     let tot_s = total.to_string();
-    tf(locale, "ScanComplete", &[("added", &add_s), ("total", &tot_s)])
+    tf(
+        locale,
+        "ScanComplete",
+        &[("added", &add_s), ("total", &tot_s)],
+    )
 }
 
 #[cfg(test)]
@@ -129,7 +137,10 @@ mod tests {
         assert_eq!(page_progress(Locale::ZhCn, 2, 18), "第 2 / 18 页");
         assert_eq!(page_progress(Locale::EnUs, 2, 18), "Page 2 / 18");
         assert_eq!(t(Locale::ZhCn, "ErrorDbUnavailable"), "数据库不可用");
-        assert_eq!(t(Locale::EnUs, "ErrorDbUnavailable"), "Database unavailable");
+        assert_eq!(
+            t(Locale::EnUs, "ErrorDbUnavailable"),
+            "Database unavailable"
+        );
         assert_eq!(
             t(Locale::ZhCn, "AppTagline"),
             "轻量高性能原生本地漫画与小说阅读器"

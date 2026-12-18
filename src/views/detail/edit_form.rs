@@ -6,7 +6,7 @@ use nsh_core::prelude::*;
 use crate::db::models::{MediaKind, ReadingStatus, SeriesDetail};
 use crate::store;
 use crate::ui::{
-    action, card, form_field, t, tag_input, text_field_reactive, textarea_reactive, ButtonKind,
+    ButtonKind, action, card, form_field, t, tag_input, text_field_reactive, textarea_reactive,
 };
 
 fn two_or_one_row(
@@ -66,19 +66,17 @@ pub(super) fn inline_edit_form(is_mobile: bool, compact: Memo<bool>) -> impl Int
     let save_btn = action(
         ButtonKind::Primary,
         move || SharedString::from(t("EditSave")),
-        move || {
-            match store::update_series_meta(
-                series_path.clone(),
-                name_sig.get_untracked(),
-                Some(author_sig.get_untracked()),
-                Some(lang_sig.get_untracked()),
-                Some(type_sig.get_untracked()),
-                tags_sig.get_untracked(),
-                Some(summary_sig.get_untracked()),
-            ) {
-                Ok(()) => store::set_detail_edit_mode(false),
-                Err(err) => store::notices().notify_bad(err),
-            }
+        move || match store::update_series_meta(
+            series_path.clone(),
+            name_sig.get_untracked(),
+            Some(author_sig.get_untracked()),
+            Some(lang_sig.get_untracked()),
+            Some(type_sig.get_untracked()),
+            tags_sig.get_untracked(),
+            Some(summary_sig.get_untracked()),
+        ) {
+            Ok(()) => store::set_detail_edit_mode(false),
+            Err(err) => store::notices().notify_bad(err),
         },
     );
 
@@ -169,12 +167,20 @@ pub(super) fn inline_edit_form(is_mobile: bool, compact: Memo<bool>) -> impl Int
                 .justify_end()
                 .gap_2()
                 .child(if is_mobile {
-                    view().min_h(px(44.0)).justify_center().child(cancel_btn).into_element()
+                    view()
+                        .min_h(px(44.0))
+                        .justify_center()
+                        .child(cancel_btn)
+                        .into_element()
                 } else {
                     cancel_btn.into_element()
                 })
                 .child(if is_mobile {
-                    view().min_h(px(44.0)).justify_center().child(save_btn).into_element()
+                    view()
+                        .min_h(px(44.0))
+                        .justify_center()
+                        .child(save_btn)
+                        .into_element()
                 } else {
                     save_btn.into_element()
                 }),

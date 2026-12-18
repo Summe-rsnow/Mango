@@ -12,7 +12,7 @@ use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::store::{self, Route};
-use crate::ui::{icons, search_input_reactive, status_badge, t, ValueTone};
+use crate::ui::{ValueTone, icons, search_input_reactive, status_badge, t};
 
 use super::workspace;
 
@@ -165,12 +165,9 @@ pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElemen
     view()
         .flex_1()
         .relative()
-        .child(when(show_top_bar, move || mobile_top_bar(mobile_search_open)))
-        .child(
-            view()
-                .flex_1()
-                .min_h(px(0.0))
-                .child(workspace::workspace()),
-        )
+        .child(when(show_top_bar, move || {
+            mobile_top_bar(mobile_search_open)
+        }))
+        .child(view().flex_1().min_h(px(0.0)).child(workspace::workspace()))
         .child(when(show_bottom_bar, mobile_bottom_bar))
 }

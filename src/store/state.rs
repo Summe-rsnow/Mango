@@ -6,12 +6,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
+use crate::SyncMutex as Mutex;
 use bento::ui::ActionSheetItem;
 use bento::updater::UpdateStatus;
 use mochi::ChapterRequestGate;
 use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
-use parking_lot::Mutex;
 use redb::Database;
 
 use crate::db::models::{
@@ -469,7 +469,7 @@ pub(super) fn spawn_root<T: 'static>(
 
 pub(super) fn set_timeout_root(delay: Duration, f: impl FnOnce() + 'static) {
     root_owner().run(|| {
-        let _ = set_timeout(delay, f);
+        std::mem::drop(set_timeout(delay, f));
     });
 }
 
@@ -537,10 +537,7 @@ pub(super) fn to_detail(r: SeriesRecord) -> SeriesDetail {
     }
 }
 
-pub(super) fn build_continue_info(
-    db: &Database,
-    series_path: &str,
-) -> Option<ContinueReadingInfo> {
+pub(super) fn build_continue_info(db: &Database, series_path: &str) -> Option<ContinueReadingInfo> {
     let prog = operations::get_reading_progress(db, series_path).ok()??;
     let rec = operations::get_series(db, series_path)?;
     let ch = rec.chapters.iter().find(|c| c.path == prog.chapter_path);
@@ -570,8 +567,7 @@ pub(super) fn reload_from_db_handle(db: &Database) {
         .flatten()
         .and_then(|p| build_continue_info(db, &p));
 
-    let current_detail_path =
-        detail_sig().with_untracked(|d| d.0.as_ref().map(|x| x.path.clone()));
+    let current_detail_path = detail_sig().with_untracked(|d| d.0.as_ref().map(|x| x.path.clone()));
     let refreshed_detail = current_detail_path
         .as_deref()
         .and_then(|p| operations::get_series(db, p))

@@ -67,12 +67,18 @@ mod tests {
 
         let saved = saved_pages_dir();
         assert_eq!(saved.parent(), Some(data.as_path()));
-        assert_eq!(saved.file_name().and_then(|s| s.to_str()), Some("saved_pages"));
+        assert_eq!(
+            saved.file_name().and_then(|s| s.to_str()),
+            Some("saved_pages")
+        );
 
         let lib = default_library_dir();
         #[cfg(target_os = "android")]
         assert_eq!(lib, data.join("library"));
         #[cfg(not(target_os = "android"))]
-        assert_eq!(lib.file_name().and_then(|s| s.to_str()), Some("MangoLibrary"));
+        assert_eq!(
+            lib.file_name().and_then(|s| s.to_str()),
+            Some("MangoLibrary")
+        );
     }
 }

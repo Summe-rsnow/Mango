@@ -54,11 +54,15 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
             let mut na = 0u64;
             let mut nb = 0u64;
             while i < a_chars.len() && a_chars[i].is_ascii_digit() {
-                na = na.saturating_mul(10).saturating_add((a_chars[i] as u64) - ('0' as u64));
+                na = na
+                    .saturating_mul(10)
+                    .saturating_add((a_chars[i] as u64) - ('0' as u64));
                 i += 1;
             }
             while j < b_chars.len() && b_chars[j].is_ascii_digit() {
-                nb = nb.saturating_mul(10).saturating_add((b_chars[j] as u64) - ('0' as u64));
+                nb = nb
+                    .saturating_mul(10)
+                    .saturating_add((b_chars[j] as u64) - ('0' as u64));
                 j += 1;
             }
             if na != nb {
@@ -238,19 +242,19 @@ pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
             };
             if path.is_file() {
                 if novel::is_novel_file(&path_str) {
-                    if let Some(scanned) = scan_novel_series(&path_str) {
-                        if !scanned.chapters.is_empty() {
-                            result.push(SeriesSummary {
-                                path: path_str,
-                                name: scanned.name,
-                                chapter_count: scanned.chapters.len(),
-                                cover_path: scanned.cover_path,
-                                is_favorite: false,
-                                status: ReadingStatus::None,
-                                summary: scanned.summary,
-                                media_kind: MediaKind::Novel,
-                            });
-                        }
+                    if let Some(scanned) = scan_novel_series(&path_str)
+                        && !scanned.chapters.is_empty()
+                    {
+                        result.push(SeriesSummary {
+                            path: path_str,
+                            name: scanned.name,
+                            chapter_count: scanned.chapters.len(),
+                            cover_path: scanned.cover_path,
+                            is_favorite: false,
+                            status: ReadingStatus::None,
+                            summary: scanned.summary,
+                            media_kind: MediaKind::Novel,
+                        });
                     }
                 } else if archive::is_archive(&path_str) {
                     let chapters = scan_series(&path_str);
@@ -298,19 +302,19 @@ pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
                 });
                 continue;
             }
-            if let Some(scanned) = novel::scan_txt_folder(&path_str) {
-                if !scanned.chapters.is_empty() {
-                    result.push(SeriesSummary {
-                        path: path_str,
-                        name: scanned.name,
-                        chapter_count: scanned.chapters.len(),
-                        cover_path: scanned.cover_path,
-                        is_favorite: false,
-                        status: ReadingStatus::None,
-                        summary: scanned.summary,
-                        media_kind: MediaKind::Novel,
-                    });
-                }
+            if let Some(scanned) = novel::scan_txt_folder(&path_str)
+                && !scanned.chapters.is_empty()
+            {
+                result.push(SeriesSummary {
+                    path: path_str,
+                    name: scanned.name,
+                    chapter_count: scanned.chapters.len(),
+                    cover_path: scanned.cover_path,
+                    is_favorite: false,
+                    status: ReadingStatus::None,
+                    summary: scanned.summary,
+                    media_kind: MediaKind::Novel,
+                });
             }
         }
     }
@@ -325,10 +329,8 @@ pub fn merge_into_db(
     scanned: Vec<SeriesSummary>,
 ) -> Result<ScanResult, String> {
     let existing = operations::get_all_series(db)?;
-    let mut existing_map: HashMap<String, SeriesRecord> = existing
-        .into_iter()
-        .map(|s| (s.path.clone(), s))
-        .collect();
+    let mut existing_map: HashMap<String, SeriesRecord> =
+        existing.into_iter().map(|s| (s.path.clone(), s)).collect();
 
     let mut new_records: Vec<SeriesRecord> = Vec::with_capacity(scanned.len());
     let mut seen: HashSet<String> = HashSet::with_capacity(scanned.len());
@@ -340,9 +342,10 @@ pub fn merge_into_db(
         }
         let chapters = chapters_to_records(&s.path, s.media_kind);
         if let Some(mut existing) = existing_map.remove(&s.path) {
-            let keep_custom = existing.cover_path.as_deref().is_some_and(|p| {
-                p.contains("::") || Path::new(p).exists()
-            });
+            let keep_custom = existing
+                .cover_path
+                .as_deref()
+                .is_some_and(|p| p.contains("::") || Path::new(p).exists());
             if !keep_custom && s.cover_path.is_some() {
                 existing.cover_path = s.cover_path.clone();
             }
@@ -384,7 +387,10 @@ pub fn merge_into_db(
 
     operations::replace_all_series(db, &new_records)?;
     let _ = operations::cleanup_stale_last_read(db);
-    log::info!("merged scan results: added={added}, total={}", new_records.len());
+    log::info!(
+        "merged scan results: added={added}, total={}",
+        new_records.len()
+    );
     Ok(ScanResult {
         added,
         total_series: new_records.len(),
@@ -434,7 +440,11 @@ mod tests {
         std::fs::write(ch1.join("01.jpg"), b"jpg1").unwrap();
         create_cbz(
             &mixed.join("Ch 2.cbz"),
-            &[("02.png", b"p2"), ("01.png", b"p1"), ("__MACOSX/._01.png", b"x")],
+            &[
+                ("02.png", b"p2"),
+                ("01.png", b"p1"),
+                ("__MACOSX/._01.png", b"x"),
+            ],
         );
 
         let scanned = scan_library(&[root.path().to_string_lossy().into_owned()]);
@@ -500,7 +510,8 @@ mod tests {
         .unwrap();
 
         // Remove RootA: MangaA and its last_read_series pointer are pruned, while MangaB metadata stays intact.
-        let removed = operations::prune_series_outside_roots(&db, std::slice::from_ref(&root_b_str)).unwrap();
+        let removed =
+            operations::prune_series_outside_roots(&db, std::slice::from_ref(&root_b_str)).unwrap();
         assert_eq!(removed, 1);
         let remaining = operations::get_all_series(&db).unwrap();
         assert_eq!(remaining.len(), 1);
@@ -513,7 +524,10 @@ mod tests {
         let scanned_b = scan_library(&[root_b_str]);
         let res = merge_into_db(&db, scanned_b).unwrap();
         assert_eq!(res.total_series, 1);
-        assert_eq!(operations::get_series(&db, &s_b_str).unwrap().name, "Custom B");
+        assert_eq!(
+            operations::get_series(&db, &s_b_str).unwrap().name,
+            "Custom B"
+        );
 
         // Removing all roots empties SERIES_TABLE cleanly.
         let removed_all = operations::prune_series_outside_roots(&db, &[]).unwrap();

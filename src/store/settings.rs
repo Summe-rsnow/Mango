@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use bento::shell::ThemeMode;
 use bento::updater::UpdateStatus;
-use bento::{set_bento_locale, AppMeta, BentoLocale};
+use bento::{AppMeta, BentoLocale, set_bento_locale};
 use nsh_core::prelude::*;
 
 use crate::db::models::{AppSettings, CloseBehavior, FitMode, PageLayout, ReadingMode};
@@ -145,8 +145,8 @@ pub fn remove_root_dir(dir: &str) {
             let _ = operations::prune_series_outside_roots(&db_guard, &remaining_dirs);
             reload_from_db_handle(&db_guard);
         }
-        let valid_paths: HashSet<String> = all_series_sig()
-            .with_untracked(|list| list.0.iter().map(|s| s.path.clone()).collect());
+        let valid_paths: HashSet<String> =
+            all_series_sig().with_untracked(|list| list.0.iter().map(|s| s.path.clone()).collect());
         selected_paths_sig().update(|sel| sel.0.retain(|p| valid_paths.contains(p)));
         let active_series = match route_sig().get_untracked().0 {
             Route::Detail(p) => Some(p),
@@ -182,7 +182,11 @@ pub fn update_status() -> UpdateStatus {
 }
 
 pub fn check_for_updates(meta: AppMeta) {
+    // Mango intentionally omits Bento's online HTTP updater feature; open Releases page & mark current version.
+    std::mem::drop(open_url(meta.github_releases_url()));
     root_owner().run(|| {
-        bento::updater::trigger_update_check(update_status_sig(), meta, None);
+        update_status_sig().set(UpdateStatus::UpToDate {
+            latest: crate::APP_VERSION.to_owned(),
+        });
     });
 }

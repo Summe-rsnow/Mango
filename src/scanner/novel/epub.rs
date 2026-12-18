@@ -11,11 +11,11 @@ use crate::db::models::ChapterSummary;
 use crate::novel::NovelBlock;
 use crate::scanner::archive;
 
-use super::txt::{decode_text_bytes, CHAPTER_HEADING_RE};
+use super::ScannedNovel;
+use super::txt::{CHAPTER_HEADING_RE, decode_text_bytes};
 use super::xhtml::{
     extract_attr, extract_tag_text, parse_epub_xhtml, resolve_zip_relative, strip_html_tags,
 };
-use super::ScannedNovel;
 
 /// Upper bound for any single XML/XHTML entry inside an EPUB (32 MiB) to guard against zip bombs.
 pub(super) const MAX_EPUB_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
@@ -49,7 +49,10 @@ static META_RE: LazyLock<Regex> =
 static ITEMREF_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)<itemref\b[^>]*>").expect("valid itemref regex"));
 
-fn zip_read_string(archive_zip: &mut zip::ZipArchive<std::fs::File>, inner: &str) -> Option<String> {
+fn zip_read_string(
+    archive_zip: &mut zip::ZipArchive<std::fs::File>,
+    inner: &str,
+) -> Option<String> {
     let norm = inner.trim_start_matches('/').replace('\\', "/");
     let entry = archive_zip.by_name(&norm).ok()?;
     let declared_size = entry.size();
@@ -144,9 +147,7 @@ fn infer_epub_chapter_title(
     for block in blocks.iter().take(3) {
         if let NovelBlock::Paragraph { text, .. } = block {
             let trimmed = text.trim();
-            if !trimmed.is_empty()
-                && trimmed.chars().count() <= 64
-                && heading_re.is_match(trimmed)
+            if !trimmed.is_empty() && trimmed.chars().count() <= 64 && heading_re.is_match(trimmed)
             {
                 return Some(trimmed.to_owned());
             }
@@ -220,13 +221,12 @@ pub fn scan_epub_file(epub_path: &str) -> Option<ScannedNovel> {
     if cover_href.is_none() {
         for caps in META_RE.captures_iter(&opf) {
             let tag = caps.get(0).map(|m| m.as_str()).unwrap_or("");
-            if extract_attr(tag, "name").as_deref() == Some("cover") {
-                if let Some(cid) = extract_attr(tag, "content") {
-                    if let Some((href, _, _)) = manifest.get(&cid) {
-                        cover_href = Some(href.clone());
-                        break;
-                    }
-                }
+            if extract_attr(tag, "name").as_deref() == Some("cover")
+                && let Some(cid) = extract_attr(tag, "content")
+                && let Some((href, _, _)) = manifest.get(&cid)
+            {
+                cover_href = Some(href.clone());
+                break;
             }
         }
     }
@@ -242,18 +242,18 @@ pub fn scan_epub_file(epub_path: &str) -> Option<ScannedNovel> {
     }
 
     let mut toc_titles: HashMap<String, String> = HashMap::new();
-    if let Some(ref nav) = nav_href {
-        if let Some(xml) = zip_read_string(&mut zip, nav) {
-            let dir = nav.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            toc_titles.extend(parse_nav_titles(&xml, dir));
-        }
+    if let Some(ref nav) = nav_href
+        && let Some(xml) = zip_read_string(&mut zip, nav)
+    {
+        let dir = nav.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        toc_titles.extend(parse_nav_titles(&xml, dir));
     }
-    if let Some(ref ncx) = ncx_href {
-        if let Some(xml) = zip_read_string(&mut zip, ncx) {
-            let dir = ncx.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
-            for (k, v) in parse_ncx_titles(&xml, dir) {
-                toc_titles.entry(k).or_insert(v);
-            }
+    if let Some(ref ncx) = ncx_href
+        && let Some(xml) = zip_read_string(&mut zip, ncx)
+    {
+        let dir = ncx.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
+        for (k, v) in parse_ncx_titles(&xml, dir) {
+            toc_titles.entry(k).or_insert(v);
         }
     }
 
@@ -322,10 +322,12 @@ pub fn scan_epub_file(epub_path: &str) -> Option<ScannedNovel> {
                 .as_deref()
                 .and_then(|x| infer_epub_chapter_title(x, href, &blocks, heading_re));
             let should_merge = last_is_text
-                && chapters.last().is_some_and(|prev| match inferred.as_deref() {
-                    Some(t) => t.eq_ignore_ascii_case(prev.name.trim()),
-                    None => true,
-                });
+                && chapters
+                    .last()
+                    .is_some_and(|prev| match inferred.as_deref() {
+                        Some(t) => t.eq_ignore_ascii_case(prev.name.trim()),
+                        None => true,
+                    });
             if should_merge {
                 if let Some(prev) = chapters.last_mut() {
                     prev.path.push('|');
@@ -403,8 +405,7 @@ pub(super) fn load_epub_chapter(epub_path: &str, rest: &str) -> Result<Vec<Novel
         for block in part {
             match block {
                 NovelBlock::Heading { text, .. } => {
-                    if is_first_block_in_part
-                        && last_heading.as_deref().is_some_and(|h| h == text)
+                    if is_first_block_in_part && last_heading.as_deref().is_some_and(|h| h == text)
                     {
                         is_first_block_in_part = false;
                         continue;

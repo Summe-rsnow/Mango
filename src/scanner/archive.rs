@@ -48,8 +48,7 @@ pub(crate) fn read_bounded<R: Read>(
 pub fn list_archive_images(archive_path: &str) -> Result<Vec<String>, String> {
     let file =
         std::fs::File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| format!("Invalid archive: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid archive: {e}"))?;
 
     let mut images: Vec<String> = Vec::new();
     for i in 0..archive.len() {
@@ -75,8 +74,7 @@ pub fn list_archive_images(archive_path: &str) -> Result<Vec<String>, String> {
 pub fn read_archive_image(archive_path: &str, inner_path: &str) -> Result<Vec<u8>, String> {
     let file =
         std::fs::File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
-    let mut archive =
-        zip::ZipArchive::new(file).map_err(|e| format!("Invalid archive: {e}"))?;
+    let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid archive: {e}"))?;
 
     let normalized = inner_path.replace('\\', "/");
     let entry = archive

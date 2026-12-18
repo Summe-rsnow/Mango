@@ -17,11 +17,7 @@ use super::notices;
 use super::state::{image_src_for, is_image_failed, request_image, *};
 
 pub fn collection_scope_name(is_favorites: bool) -> &'static str {
-    if is_favorites {
-        "favorites"
-    } else {
-        "library"
-    }
+    if is_favorites { "favorites" } else { "library" }
 }
 
 pub fn shared_cover_key(scope: &str, series_path: &str) -> String {
@@ -96,7 +92,10 @@ pub(super) fn plan_and_begin_detail_transition(
                 )
             }
         }
-        DetailTrigger::GridCard { is_favorites, index } => {
+        DetailTrigger::GridCard {
+            is_favorites,
+            index,
+        } => {
             let scope_str = collection_scope_name(is_favorites).to_owned();
             let list = untracked(|| filtered_series(is_favorites));
             let dup_count = list.iter().filter(|s| s.path == series_path).count();
@@ -254,52 +253,50 @@ pub(super) fn plan_back_from_detail_transition(target_is_favorites: bool) {
         .filter(|p| !p.trim().is_empty())
         .is_some_and(|p| !FAILED_IMAGES.lock().contains(p));
 
-    let (back_kind, back_fallback, shared_key, suppress) = if cur.kind
-        != DetailTransitionKind::SharedElement
-        || cur.scope != target_scope
-    {
-        (
-            DetailTransitionKind::Navigation,
-            if cur.fallback == DetailTransitionFallback::None {
-                DetailTransitionFallback::NonGridTrigger
-            } else {
-                cur.fallback
-            },
-            None,
-            true,
-        )
-    } else if matches.len() > 1 {
-        (
-            DetailTransitionKind::Navigation,
-            DetailTransitionFallback::DuplicateId,
-            None,
-            true,
-        )
-    } else if !cover_ok {
-        (
-            DetailTransitionKind::Navigation,
-            DetailTransitionFallback::ImageFailed,
-            None,
-            true,
-        )
-    } else if matches
-        .first()
-        .is_none_or(|&idx| !is_grid_card_visible(target_is_favorites, idx))
-    {
-        (
-            DetailTransitionKind::Navigation,
-            DetailTransitionFallback::SourceOffscreen,
-            None,
-            true,
-        )
-    } else {
-        (
-            DetailTransitionKind::SharedElement,
-            DetailTransitionFallback::None,
-            Some(shared_cover_key(target_scope, &detail_rec.path)),
-            false,
-        )
-    };
+    let (back_kind, back_fallback, shared_key, suppress) =
+        if cur.kind != DetailTransitionKind::SharedElement || cur.scope != target_scope {
+            (
+                DetailTransitionKind::Navigation,
+                if cur.fallback == DetailTransitionFallback::None {
+                    DetailTransitionFallback::NonGridTrigger
+                } else {
+                    cur.fallback
+                },
+                None,
+                true,
+            )
+        } else if matches.len() > 1 {
+            (
+                DetailTransitionKind::Navigation,
+                DetailTransitionFallback::DuplicateId,
+                None,
+                true,
+            )
+        } else if !cover_ok {
+            (
+                DetailTransitionKind::Navigation,
+                DetailTransitionFallback::ImageFailed,
+                None,
+                true,
+            )
+        } else if matches
+            .first()
+            .is_none_or(|&idx| !is_grid_card_visible(target_is_favorites, idx))
+        {
+            (
+                DetailTransitionKind::Navigation,
+                DetailTransitionFallback::SourceOffscreen,
+                None,
+                true,
+            )
+        } else {
+            (
+                DetailTransitionKind::SharedElement,
+                DetailTransitionFallback::None,
+                Some(shared_cover_key(target_scope, &detail_rec.path)),
+                false,
+            )
+        };
 
     let next_telemetry = DetailTransitionTelemetry {
         kind: cur.kind,
@@ -455,7 +452,9 @@ pub fn set_series_cover(path: String, cover_path: String) -> Result<(), String> 
     };
     {
         let db_guard = db_arc.lock();
-        operations::update_series(&db_guard, &path, |s| s.cover_path = Some(cover_path.clone()))?;
+        operations::update_series(&db_guard, &path, |s| {
+            s.cover_path = Some(cover_path.clone())
+        })?;
         reload_from_db_handle(&db_guard);
     }
     request_image(&cover_path);

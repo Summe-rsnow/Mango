@@ -72,14 +72,14 @@ fn percent_decode(s: &str) -> String {
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3]) {
-                if let Ok(v) = u8::from_str_radix(hex, 16) {
-                    out.push(v);
-                    i += 3;
-                    continue;
-                }
-            }
+        if bytes[i] == b'%'
+            && i + 2 < bytes.len()
+            && let Ok(hex) = std::str::from_utf8(&bytes[i + 1..i + 3])
+            && let Ok(v) = u8::from_str_radix(hex, 16)
+        {
+            out.push(v);
+            i += 3;
+            continue;
         }
         out.push(bytes[i]);
         i += 1;
@@ -105,12 +105,10 @@ pub(super) fn decode_xml_entities(input: &str) -> String {
                 "mdash" => Some("—".to_owned()),
                 "ndash" => Some("–".to_owned()),
                 "hellip" => Some("…".to_owned()),
-                s if s.starts_with("#x") || s.starts_with("#X") => {
-                    u32::from_str_radix(&s[2..], 16)
-                        .ok()
-                        .and_then(char::from_u32)
-                        .map(|c| c.to_string())
-                }
+                s if s.starts_with("#x") || s.starts_with("#X") => u32::from_str_radix(&s[2..], 16)
+                    .ok()
+                    .and_then(char::from_u32)
+                    .map(|c| c.to_string()),
                 s if s.starts_with('#') => s[1..]
                     .parse::<u32>()
                     .ok()
@@ -206,7 +204,11 @@ pub(super) fn strip_html_tags(s: &str) -> String {
 }
 
 /// Extracts structured [`NovelBlock`]s from an EPUB XHTML chapter.
-pub(super) fn parse_epub_xhtml(xhtml: &str, epub_path: &str, chapter_href: &str) -> Vec<NovelBlock> {
+pub(super) fn parse_epub_xhtml(
+    xhtml: &str,
+    epub_path: &str,
+    chapter_href: &str,
+) -> Vec<NovelBlock> {
     let ch_dir = chapter_href.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
 
     let body = BODY_RE

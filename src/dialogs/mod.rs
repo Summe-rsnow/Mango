@@ -6,10 +6,9 @@ use nsh_core::prelude::*;
 
 use crate::store;
 use crate::ui::{
-    action, action_with_icon, border_color, cover_candidate_tile, empty_state, form_field,
-    icon_action_with_tip, icons, modal_dialog, radius_tier, surface_color, t, tag_input,
-    text_field_reactive, textarea_reactive, BorderRole, ButtonKind, IconKind, RadiusTier,
-    SurfaceRole,
+    BorderRole, ButtonKind, IconKind, RadiusTier, SurfaceRole, action, action_with_icon,
+    border_color, cover_candidate_tile, empty_state, form_field, icon_action_with_tip, icons,
+    modal_dialog, radius_tier, surface_color, t, tag_input, text_field_reactive, textarea_reactive,
 };
 
 /// About & GitHub Releases update-check modal overlay.
@@ -71,28 +70,24 @@ pub fn quick_edit_dialog_overlay() -> impl IntoElement {
                             view()
                                 .flex_row()
                                 .gap_3()
-                                .child(
-                                    view().flex_1().child(form_field(
+                                .child(view().flex_1().child(form_field(
+                                    move || SharedString::from(t("EditAuthorLabel")),
+                                    text_field_reactive(
+                                        move || store::quick_edit_draft().author,
+                                        move || t("EditAuthorLabel").to_owned(),
                                         move || SharedString::from(t("EditAuthorLabel")),
-                                        text_field_reactive(
-                                            move || store::quick_edit_draft().author,
-                                            move || t("EditAuthorLabel").to_owned(),
-                                            move || SharedString::from(t("EditAuthorLabel")),
-                                            |v| store::set_quick_edit_author(v),
-                                        ),
-                                    )),
-                                )
-                                .child(
-                                    view().flex_1().child(form_field(
+                                        |v| store::set_quick_edit_author(v),
+                                    ),
+                                )))
+                                .child(view().flex_1().child(form_field(
+                                    move || SharedString::from(t("EditLanguageLabel")),
+                                    text_field_reactive(
+                                        move || store::quick_edit_draft().language,
+                                        move || t("EditLanguageLabel").to_owned(),
                                         move || SharedString::from(t("EditLanguageLabel")),
-                                        text_field_reactive(
-                                            move || store::quick_edit_draft().language,
-                                            move || t("EditLanguageLabel").to_owned(),
-                                            move || SharedString::from(t("EditLanguageLabel")),
-                                            |v| store::set_quick_edit_language(v),
-                                        ),
-                                    )),
-                                ),
+                                        |v| store::set_quick_edit_language(v),
+                                    ),
+                                ))),
                         )
                         .child(form_field(
                             move || SharedString::from(t("EditTypeLabel")),
@@ -229,46 +224,37 @@ pub fn cover_picker_dialog_overlay() -> impl IntoElement {
                             .border_1()
                             .border_color(move || border_color(BorderRole::Subtle))
                             .bg(move || surface_color(SurfaceRole::Inset))
-                            .child(
-                                view()
-                                    .p_3()
-                                    .flex_row()
-                                    .flex_wrap()
-                                    .gap_3()
-                                    .child(each(
-                                        store::cover_candidates,
-                                        |p| p.clone(),
-                                        |path_sig, idx_sig| {
-                                            cover_candidate_tile(
-                                                move || {
-                                                    SharedString::from(format!(
-                                                        "{} #{}",
-                                                        t("ChangeCover"),
-                                                        idx_sig.get() + 1
-                                                    ))
-                                                },
-                                                move || {
-                                                    let p = path_sig.get();
-                                                    store::request_image(&p);
-                                                    Some(p)
-                                                },
-                                                move || {
-                                                    let p = path_sig.get_untracked();
-                                                    store::pick_cover(&p);
-                                                },
-                                            )
+                            .child(view().p_3().flex_row().flex_wrap().gap_3().child(each(
+                                store::cover_candidates,
+                                |p| p.clone(),
+                                |path_sig, idx_sig| {
+                                    cover_candidate_tile(
+                                        move || {
+                                            SharedString::from(format!(
+                                                "{} #{}",
+                                                t("ChangeCover"),
+                                                idx_sig.get() + 1
+                                            ))
                                         },
-                                    )),
-                            )
+                                        move || {
+                                            let p = path_sig.get();
+                                            store::request_image(&p);
+                                            Some(p)
+                                        },
+                                        move || {
+                                            let p = path_sig.get_untracked();
+                                            store::pick_cover(&p);
+                                        },
+                                    )
+                                },
+                            )))
                     }),
                 )
-                .child(
-                    view().flex_row().justify_end().child(action(
-                        ButtonKind::Ghost,
-                        move || SharedString::from(t("EditCancel")),
-                        store::close_cover_picker,
-                    )),
-                ),
+                .child(view().flex_row().justify_end().child(action(
+                    ButtonKind::Ghost,
+                    move || SharedString::from(t("EditCancel")),
+                    store::close_cover_picker,
+                ))),
         )
     })
 }

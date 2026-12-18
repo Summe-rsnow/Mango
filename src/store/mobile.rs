@@ -2,17 +2,17 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::SyncMutex as Mutex;
 use bento::ui::ActionSheetItem;
 use nsh_core::prelude::*;
-use parking_lot::Mutex;
 
 use super::library::{exit_select_mode, select_mode};
 use super::state::{
-    mobile_action_sheet_sig, mobile_bottom_bar_visible_sig, route_sig, MobileActionSheetPayload,
-    MobileActionSheetState, MobileBottomBarVisibleState, Route,
+    MobileActionSheetPayload, MobileActionSheetState, MobileBottomBarVisibleState, Route,
+    mobile_action_sheet_sig, mobile_bottom_bar_visible_sig, route_sig,
 };
 use super::{dismiss_top_overlay, go_back_from_detail, go_back_from_reader, navigate};
 

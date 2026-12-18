@@ -1,21 +1,17 @@
 //! Virtualized comic chapter grid and novel chapter list inside the Series Detail view.
 
-use bento::shell::{page_horizontal_padding, LayoutMetrics, ViewportClass};
+use bento::shell::{LayoutMetrics, ViewportClass, page_horizontal_padding};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
 use crate::db::models::{ChapterSummary, MediaKind};
 use crate::i18n;
 use crate::store;
-use crate::ui::{
-    comic_chapter_card, cover_image, novel_chapter_row, t, text_color_role, TextRole,
-};
+use crate::ui::{TextRole, comic_chapter_card, cover_image, novel_chapter_row, t, text_color_role};
 
 pub(super) fn chapters_section(is_mobile: bool, viewport_w: Signal<f32>) -> impl IntoElement {
     let chapters = computed(|| store::detail().map(|d| d.chapters).unwrap_or_default());
-    let is_novel = computed(|| {
-        store::detail().is_some_and(|d| d.media_kind == MediaKind::Novel)
-    });
+    let is_novel = computed(|| store::detail().is_some_and(|d| d.media_kind == MediaKind::Novel));
 
     let (pad_l, pad_r) = page_horizontal_padding();
     let metrics = LayoutMetrics::current();
@@ -61,12 +57,15 @@ pub(super) fn chapters_section(is_mobile: bool, viewport_w: Signal<f32>) -> impl
                 ),
         )
         .child(
-            when(move || is_novel.get(), move || {
-                dynamic(move || {
-                    let cols = novel_cols.get();
-                    untracked(move || novel_chapters_list(chapters, cols, is_mobile))
-                })
-            })
+            when(
+                move || is_novel.get(),
+                move || {
+                    dynamic(move || {
+                        let cols = novel_cols.get();
+                        untracked(move || novel_chapters_list(chapters, cols, is_mobile))
+                    })
+                },
+            )
             .otherwise(move || {
                 dynamic(move || {
                     let cols = comic_cols.get();
@@ -96,9 +95,9 @@ fn novel_chapters_list(
                 row_h,
                 is_current,
                 move || {
-                    Some(SharedString::from(
-                        ch.with(|c| c.as_ref().map(|x| x.name.clone()).unwrap_or_default()),
-                    ))
+                    Some(SharedString::from(ch.with(|c| {
+                        c.as_ref().map(|x| x.name.clone()).unwrap_or_default()
+                    })))
                 },
                 move || {
                     if let (Some(d), Some(c)) = (untracked(store::detail), ch.get_untracked()) {
@@ -106,83 +105,81 @@ fn novel_chapters_list(
                     }
                 },
             )
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .flex_row()
-                        .items_center()
-                        .gap_2p5()
-                        .child(
-                            text(move || format!("{:02}", at.index() + 1))
-                                .w(px(28.0))
-                                .flex_shrink_0()
-                                .text_xs()
-                                .tabular_nums()
-                                .font_weight(FontWeight::MEDIUM)
-                                .text_color(move || {
-                                    if is_current() {
-                                        theme().primary
-                                    } else {
-                                        text_color_role(TextRole::Secondary)
-                                    }
-                                }),
-                        )
-                        .child(
-                            text(move || {
-                                ch.with(|c| c.as_ref().map(|x| x.name.clone()).unwrap_or_default())
-                            })
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .number_of_lines(1)
-                            .text_sm()
+            .child(
+                view()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex_row()
+                    .items_center()
+                    .gap_2p5()
+                    .child(
+                        text(move || format!("{:02}", at.index() + 1))
+                            .w(px(28.0))
+                            .flex_shrink_0()
+                            .text_xs()
+                            .tabular_nums()
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(move || {
                                 if is_current() {
-                                    theme().accent_foreground
+                                    theme().primary
                                 } else {
-                                    text_color_role(TextRole::Primary)
+                                    text_color_role(TextRole::Secondary)
                                 }
                             }),
-                        ),
-                )
-                .child(
-                    view()
-                        .flex_row()
-                        .items_center()
-                        .gap_2()
-                        .flex_shrink_0()
-                        .child(when(is_current, || {
-                            view()
-                                .px_1p5()
-                                .h(px(18.0))
-                                .items_center()
-                                .justify_center()
-                                .rounded_full()
-                                .bg(move || theme().primary)
-                                .child(
-                                    text(move || t("NovelReading"))
-                                        .text_xs()
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .text_color(move || theme().primary_foreground),
-                                )
-                        }))
-                        .child(
-                            text(move || {
-                                let count = ch.with(|c| c.as_ref().map_or(0, |x| x.image_count));
-                                i18n::novel_char_count(store::locale(), count)
-                            })
-                            .text_xs()
-                            .tabular_nums()
-                            .text_color(move || text_color_role(TextRole::Secondary)),
-                        ),
-                )
+                    )
+                    .child(
+                        text(move || {
+                            ch.with(|c| c.as_ref().map(|x| x.name.clone()).unwrap_or_default())
+                        })
+                        .flex_1()
+                        .min_w(px(0.0))
+                        .number_of_lines(1)
+                        .text_sm()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || {
+                            if is_current() {
+                                theme().accent_foreground
+                            } else {
+                                text_color_role(TextRole::Primary)
+                            }
+                        }),
+                    ),
+            )
+            .child(
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .flex_shrink_0()
+                    .child(when(is_current, || {
+                        view()
+                            .px_1p5()
+                            .h(px(18.0))
+                            .items_center()
+                            .justify_center()
+                            .rounded_full()
+                            .bg(move || theme().primary)
+                            .child(
+                                text(move || t("NovelReading"))
+                                    .text_xs()
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(move || theme().primary_foreground),
+                            )
+                    }))
+                    .child(
+                        text(move || {
+                            let count = ch.with(|c| c.as_ref().map_or(0, |x| x.image_count));
+                            i18n::novel_char_count(store::locale(), count)
+                        })
+                        .text_xs()
+                        .tabular_nums()
+                        .text_color(move || text_color_role(TextRole::Secondary)),
+                    ),
+            )
         },
     )
     .key(format!("novel-ch-list-{cols}"))
-    .keys(move || {
-        chapters.with(|list| list.iter().map(|c| c.path.clone()).collect::<Vec<_>>())
-    })
+    .keys(move || chapters.with(|list| list.iter().map(|c| c.path.clone()).collect::<Vec<_>>()))
     .columns(cols as u32)
     .column_gap(px(10.0))
     .row_gap(px(8.0))
@@ -190,19 +187,16 @@ fn novel_chapters_list(
     .viewport(ListViewport::Parent)
 }
 
-fn comic_chapters_grid(
-    chapters: Memo<Vec<ChapterSummary>>,
-    cols: usize,
-) -> impl IntoElement {
+fn comic_chapters_grid(chapters: Memo<Vec<ChapterSummary>>, cols: usize) -> impl IntoElement {
     list(
         move || chapters.with(Vec::len),
         move |at| {
             let ch = computed(move || chapters.with(|c| c.get(at.index()).cloned()));
             comic_chapter_card(
                 move || {
-                    Some(SharedString::from(
-                        ch.with(|c| c.as_ref().map(|x| x.name.clone()).unwrap_or_default()),
-                    ))
+                    Some(SharedString::from(ch.with(|c| {
+                        c.as_ref().map(|x| x.name.clone()).unwrap_or_default()
+                    })))
                 },
                 move || {
                     if let (Some(d), Some(c)) = (untracked(store::detail), ch.get_untracked()) {
@@ -210,46 +204,46 @@ fn comic_chapters_grid(
                     }
                 },
             )
-                .child(
-                    view().w_full().h(px(142.0)).overflow_hidden().child(cover_image(
-                        move || {
-                            ch.with(|c| c.as_ref().and_then(|x| x.images.first().cloned()))
-                        },
+            .child(
+                view()
+                    .w_full()
+                    .h(px(142.0))
+                    .overflow_hidden()
+                    .child(cover_image(
+                        move || ch.with(|c| c.as_ref().and_then(|x| x.images.first().cloned())),
                         ResizeMode::Cover,
                     )),
-                )
-                .child(
-                    view()
-                        .flex_1()
-                        .px_2()
-                        .py_1p5()
-                        .justify_between()
-                        .child(
-                            text(move || {
-                                ch.with(|c| c.as_ref().map(|x| x.name.clone()).unwrap_or_default())
-                            })
-                            .w_full()
-                            .number_of_lines(1)
-                            .text_xs()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || text_color_role(TextRole::Primary)),
-                        )
-                        .child(
-                            text(move || {
-                                let count = ch.with(|c| c.as_ref().map_or(0, |x| x.image_count));
-                                i18n::pages_count(store::locale(), count)
-                            })
-                            .text_xs()
-                            .tabular_nums()
-                            .text_color(move || text_color_role(TextRole::Secondary)),
-                        ),
-                )
+            )
+            .child(
+                view()
+                    .flex_1()
+                    .px_2()
+                    .py_1p5()
+                    .justify_between()
+                    .child(
+                        text(move || {
+                            ch.with(|c| c.as_ref().map(|x| x.name.clone()).unwrap_or_default())
+                        })
+                        .w_full()
+                        .number_of_lines(1)
+                        .text_xs()
+                        .font_weight(FontWeight::MEDIUM)
+                        .text_color(move || text_color_role(TextRole::Primary)),
+                    )
+                    .child(
+                        text(move || {
+                            let count = ch.with(|c| c.as_ref().map_or(0, |x| x.image_count));
+                            i18n::pages_count(store::locale(), count)
+                        })
+                        .text_xs()
+                        .tabular_nums()
+                        .text_color(move || text_color_role(TextRole::Secondary)),
+                    ),
+            )
         },
     )
     .key(format!("comic-ch-grid-{cols}"))
-    .keys(move || {
-        chapters.with(|list| list.iter().map(|c| c.path.clone()).collect::<Vec<_>>())
-    })
+    .keys(move || chapters.with(|list| list.iter().map(|c| c.path.clone()).collect::<Vec<_>>()))
     .columns(cols as u32)
     .column_gap(px(12.0))
     .row_gap(px(12.0))

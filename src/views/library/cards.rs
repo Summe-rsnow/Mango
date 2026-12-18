@@ -12,12 +12,11 @@ use crate::db::models::{MediaKind, ReadingStatus, SeriesSummary};
 use crate::i18n;
 use crate::store;
 use crate::ui::{
-    border_color, color, concentric_radius, control_color, cover_image,
-    effective_duration_for, icons, radius_tier, series_card_button,
-    series_card_touch_action_button, shared_element_transition, status_badge_reactive,
-    styled_context_menu, styled_menu_item, styled_menu_item_checked, styled_menu_separator,
-    surface_color, t, text_color_role, BorderRole, ControlRole, MotionToken, RadiusTier,
-    SurfaceRole, TextRole,
+    BorderRole, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, border_color, color,
+    concentric_radius, control_color, cover_image, effective_duration_for, icons, radius_tier,
+    series_card_button, series_card_touch_action_button, shared_element_transition,
+    status_badge_reactive, styled_context_menu, styled_menu_item, styled_menu_item_checked,
+    styled_menu_separator, surface_color, t, text_color_role,
 };
 
 pub(super) fn cover_box(path: impl Fn() -> Option<String> + Copy + 'static) -> impl IntoElement {
@@ -128,9 +127,8 @@ pub(super) fn series_virtual_grid(
                     && store::select_mode()
                     && item.with(|s| s.as_ref().is_some_and(|x| store::is_selected(&x.path)))
             };
-            let status_fn = move || {
-                item.with(|s| s.as_ref().map_or(ReadingStatus::None, |x| x.status))
-            };
+            let status_fn =
+                move || item.with(|s| s.as_ref().map_or(ReadingStatus::None, |x| x.status));
             let is_lifted = move || {
                 item.with(|s| {
                     s.as_ref()
@@ -155,8 +153,7 @@ pub(super) fn series_virtual_grid(
                     dup_count,
                 )
             };
-            let cover_radius =
-                move || px(concentric_radius(theme().radius.0 * 1.5, 1.0).max(4.0));
+            let cover_radius = move || px(concentric_radius(theme().radius.0 * 1.5, 1.0).max(4.0));
 
             let cover_area = view()
                 .w_full()
@@ -211,14 +208,17 @@ pub(super) fn series_virtual_grid(
                                         .w_full()
                                         .h_full()
                                         .active(|s| s.opacity(0.92))
-                                        .child(cover_image(
-                                            move || {
-                                                item.with(|s| {
-                                                    s.as_ref().and_then(|x| x.cover_path.clone())
-                                                })
-                                            },
-                                            ResizeMode::Cover,
-                                        )),
+                                        .child(
+                                            cover_image(
+                                                move || {
+                                                    item.with(|s| {
+                                                        s.as_ref()
+                                                            .and_then(|x| x.cover_path.clone())
+                                                    })
+                                                },
+                                                ResizeMode::Cover,
+                                            ),
+                                        ),
                                     )
                             },
                         )),
@@ -274,29 +274,29 @@ pub(super) fn series_virtual_grid(
                             color("star-active")
                         }))
                 }))
-                .child(when(move || show_touch_action, move || {
-                    series_card_touch_action_button(
-                        move || Some(SharedString::from(t("ActionMore"))),
-                        move || {
-                            if let Some(s) = item.get_untracked() {
-                                open_series_action_sheet(s);
-                            }
-                        },
-                    )
-                }));
+                .child(when(
+                    move || show_touch_action,
+                    move || {
+                        series_card_touch_action_button(
+                            move || Some(SharedString::from(t("ActionMore"))),
+                            move || {
+                                if let Some(s) = item.get_untracked() {
+                                    open_series_action_sheet(s);
+                                }
+                            },
+                        )
+                    },
+                ));
 
-            let footer_area = series_card_button(
-                None::<SharedString>,
-                move || {
-                    if let Some(s) = item.get_untracked() {
-                        if !is_favorites && store::select_mode() {
-                            store::toggle_selected(&s.path);
-                        } else {
-                            store::open_series_from_grid(is_favorites, s.path, at.index());
-                        }
+            let footer_area = series_card_button(None::<SharedString>, move || {
+                if let Some(s) = item.get_untracked() {
+                    if !is_favorites && store::select_mode() {
+                        store::toggle_selected(&s.path);
+                    } else {
+                        store::open_series_from_grid(is_favorites, s.path, at.index());
                     }
-                },
-            )
+                }
+            })
             .w_full()
             .flex_1()
             .px_2p5()
@@ -305,20 +305,18 @@ pub(super) fn series_virtual_grid(
             .justify_between()
             .gap_1()
             .child(
-                text(move || {
-                    item.with(|s| s.as_ref().map(|x| x.name.clone()).unwrap_or_default())
-                })
-                .w_full()
-                .number_of_lines(1)
-                .text_sm()
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(move || {
-                    if is_sel() {
-                        theme().accent_foreground
-                    } else {
-                        text_color_role(TextRole::Primary)
-                    }
-                }),
+                text(move || item.with(|s| s.as_ref().map(|x| x.name.clone()).unwrap_or_default()))
+                    .w_full()
+                    .number_of_lines(1)
+                    .text_sm()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(move || {
+                        if is_sel() {
+                            theme().accent_foreground
+                        } else {
+                            text_color_role(TextRole::Primary)
+                        }
+                    }),
             )
             .child(
                 view()
@@ -464,12 +462,11 @@ pub(super) fn series_virtual_grid(
                     .child(styled_menu_item(
                         move || SharedString::from(t("SettingsOpenDir")),
                         move || {
-                            if let Some(s) = item.get_untracked() {
-                                if let Err(err) =
+                            if let Some(s) = item.get_untracked()
+                                && let Err(err) =
                                     bento::shell::reveal_in_file_manager(Path::new(&s.path))
-                                {
-                                    store::notices().notify_bad(err.to_string());
-                                }
+                            {
+                                store::notices().notify_bad(err.to_string());
                             }
                         },
                     ))

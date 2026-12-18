@@ -76,7 +76,14 @@ pub fn filtered_series(favorites_only: bool) -> Vec<SeriesSummary> {
     let filter = filter_sig().get().0;
     let query = search_query_sig().get().0;
     let st = settings_sig().get().0;
-    filter_and_sort_series(&items, favorites_only, filter, &query, st.sort_key, st.sort_asc)
+    filter_and_sort_series(
+        &items,
+        favorites_only,
+        filter,
+        &query,
+        st.sort_key,
+        st.sort_asc,
+    )
 }
 
 pub fn total_series_count() -> usize {
@@ -283,10 +290,7 @@ pub(crate) fn is_supported_book_extension(path: &Path) -> Option<String> {
 
 pub(crate) fn sanitize_import_filename(src: &Path) -> Option<(String, String)> {
     let ext = is_supported_book_extension(src)?;
-    let raw_stem = src
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("book");
+    let raw_stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("book");
     let clean_stem = bento::sanitize_filename_segment(raw_stem);
     Some((clean_stem, ext))
 }
@@ -367,11 +371,7 @@ pub(crate) fn import_book_files_to_dir(paths: Vec<PathBuf>, target_dir: PathBuf)
                     }
                 });
                 let count_s = imported.to_string();
-                notices().notify_ok(i18n::tf(
-                    loc,
-                    "NoticeImportedFiles",
-                    &[("count", &count_s)],
-                ));
+                notices().notify_ok(i18n::tf(loc, "NoticeImportedFiles", &[("count", &count_s)]));
                 scan_library();
             }
             Ok(Ok(_)) => {

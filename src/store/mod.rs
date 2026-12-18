@@ -17,13 +17,13 @@ mod state;
 mod tests;
 
 use std::path::PathBuf;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+use crate::SyncMutex as Mutex;
 use bento::shell::NoticeCenter;
-use bento::{set_bento_locale, BentoLocale};
+use bento::{BentoLocale, set_bento_locale};
 use nsh_core::prelude::*;
-use parking_lot::Mutex;
 
 use crate::db::{self, operations};
 use crate::i18n::Locale;
@@ -42,13 +42,14 @@ pub use detail::{
     update_series_meta,
 };
 pub use keymap::{
-    build_mango_keymap_registry, desktop_keymap, desktop_keymap_label, is_keymap_recording,
-    rebind_desktop_shortcut, replace_desktop_shortcut_conflicts, reset_all_desktop_shortcuts,
-    reset_desktop_shortcut, set_keymap_recording, unbind_desktop_shortcut, KEYMAP_STORAGE_KEY,
+    KEYMAP_STORAGE_KEY, build_mango_keymap_registry, desktop_keymap, desktop_keymap_label,
+    is_keymap_recording, rebind_desktop_shortcut, replace_desktop_shortcut_conflicts,
+    reset_all_desktop_shortcuts, reset_desktop_shortcut, set_keymap_recording,
+    unbind_desktop_shortcut,
 };
 pub use library::{
     all_series, batch_set_status, batch_toggle_favorite, clear_selection, exit_select_mode,
-    filter_and_sort_series, filtered_series, favorites_count, import_book_files, is_scanning,
+    favorites_count, filter_and_sort_series, filtered_series, import_book_files, is_scanning,
     is_selected, last_read_summary, refresh_series, scan_library, search_query, select_mode,
     selected_count, selected_paths, set_search_query, set_series_status, set_status_filter,
     sort_asc, sort_key, status_filter, toggle_favorite, toggle_select_mode, toggle_selected,
@@ -62,39 +63,38 @@ pub use novel::{
     novel_blocks, novel_char_offset, novel_error, novel_next_chapter, novel_prev_chapter,
     novel_prev_chapter_at_end, open_novel_reader, set_novel_char_offset, set_novel_columns,
     set_novel_convert_sc, set_novel_font_size, set_novel_line_height_pct, set_novel_padding,
-    set_novel_page_mode, set_novel_paragraph_spacing, set_novel_theme,
-    set_novel_vertical_padding, switch_novel_chapter,
+    set_novel_page_mode, set_novel_paragraph_spacing, set_novel_theme, set_novel_vertical_padding,
+    switch_novel_chapter,
 };
 pub use reader::{
-    clamp_zoom, close_reader_popovers, compute_display_page, compute_total_pages, open_reader,
-    reader_chapter_index, reader_chapter_path, reader_chapter_picker_open, reader_chapters,
-    reader_current_chapter_name, reader_display_page, reader_fit_mode, reader_flush_progress,
-    reader_go_to_chapter, reader_has_next_chapter, reader_has_prev_chapter, reader_hook_stats,
-    reader_hud_visible, reader_image_count, reader_image_hooks, reader_image_src, reader_images,
-    reader_is_double, reader_is_scroll, reader_jump_to_page_str, reader_layout, reader_loading,
-    reader_mode, reader_next_chapter, reader_next_page, reader_page, reader_page_jump_draft,
-    reader_page_jump_open, reader_pan, reader_pan_by, reader_prev_chapter,
+    ReaderHookStats, clamp_zoom, close_reader_popovers, compute_display_page, compute_total_pages,
+    open_reader, reader_chapter_index, reader_chapter_path, reader_chapter_picker_open,
+    reader_chapters, reader_current_chapter_name, reader_display_page, reader_fit_mode,
+    reader_flush_progress, reader_go_to_chapter, reader_has_next_chapter, reader_has_prev_chapter,
+    reader_hook_stats, reader_hud_visible, reader_image_count, reader_image_hooks,
+    reader_image_src, reader_images, reader_is_double, reader_is_scroll, reader_jump_to_page_str,
+    reader_layout, reader_loading, reader_mode, reader_next_chapter, reader_next_page, reader_page,
+    reader_page_jump_draft, reader_page_jump_open, reader_pan, reader_pan_by, reader_prev_chapter,
     reader_prev_chapter_at_end, reader_prev_page, reader_quick_settings_open, reader_reset_zoom,
     reader_rtl, reader_series_path, reader_set_fit_mode, reader_set_layout, reader_set_mode,
     reader_set_page, reader_set_pan, reader_set_zoom, reader_toggle_rtl, reader_total_pages,
     reader_zoom, reader_zoom_by, resolve_jump_page_index, save_reader_page_image,
     set_reader_chapter_picker_open, set_reader_hud_visible, set_reader_page_jump_draft,
     set_reader_page_jump_open, set_reader_quick_settings_open, toggle_reader_chapter_picker,
-    toggle_reader_hud, toggle_reader_quick_settings, ReaderHookStats,
+    toggle_reader_hud, toggle_reader_quick_settings,
 };
 pub use settings::{
     about_open, accent_color, add_root_dir, check_for_updates, close_behavior,
     close_behavior_untracked, locale, manga_scroll_gap, reader_show_status_bar, remove_root_dir,
     set_about_open, set_accent_color, set_auto_read_single, set_close_behavior, set_fit_mode,
     set_locale, set_manga_scroll_gap, set_page_layout, set_reader_show_status_bar,
-    set_reading_mode, set_rtl, set_theme_mode, settings, theme_mode, toggle_locale,
-    update_status,
+    set_reading_mode, set_rtl, set_theme_mode, settings, theme_mode, toggle_locale, update_status,
 };
 pub use state::{
+    ContinueReadingInfo, DetailTransitionFallback, DetailTransitionKind, DetailTransitionTelemetry,
+    DetailTrigger, EditDraft, GridViewportMetrics, LibraryFilter, MobileActionSheetPayload, Route,
     clear_image_failed, image_src_for, is_image_failed, mark_image_failed, request_image,
-    request_reader_image, ContinueReadingInfo, DetailTransitionFallback, DetailTransitionKind,
-    DetailTransitionTelemetry, DetailTrigger, EditDraft, GridViewportMetrics, LibraryFilter,
-    MobileActionSheetPayload, Route,
+    request_reader_image,
 };
 
 /// Initializes the store with a database at `db_path` (or the default `%LOCALAPPDATA%\Mango\mango.redb`).
@@ -325,8 +325,5 @@ pub fn dismiss_top_overlay() -> bool {
         set_about_open(false);
         return true;
     }
-    if close_reader_popovers() {
-        return true;
-    }
-    false
+    close_reader_popovers()
 }

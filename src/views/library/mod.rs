@@ -4,7 +4,7 @@
 mod cards;
 
 use bento::shell::{
-    bottom_scroll_clearance, page_horizontal_padding, LayoutMetrics, ViewportClass,
+    LayoutMetrics, ViewportClass, bottom_scroll_clearance, page_horizontal_padding,
 };
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -13,12 +13,12 @@ use crate::db::models::{MediaKind, ReadingStatus, SeriesSummary, SortKey};
 use crate::i18n;
 use crate::store::{self, LibraryFilter, Route};
 use crate::ui::{
-    action, action_sm, action_with_icon, batch_menu_trigger, border_color, concentric_radius,
-    control_color, empty_state, filter_chip, icon_action_spinning_with_tip, icons, radius_tier,
-    search_input_reactive, segmented_text_group, segmented_text_item, status_badge, styled_menu,
-    styled_menu_item, styled_menu_separator, surface_color, t, text_color_role,
-    trigger_layout_animation, BorderRole, ButtonKind, ControlRole, IconKind, MotionToken,
-    RadiusTier, SurfaceRole, TextRole, ValueTone,
+    BorderRole, ButtonKind, ControlRole, IconKind, MotionToken, RadiusTier, SurfaceRole, TextRole,
+    ValueTone, action, action_sm, action_with_icon, batch_menu_trigger, border_color,
+    concentric_radius, control_color, empty_state, filter_chip, icon_action_spinning_with_tip,
+    icons, radius_tier, search_input_reactive, segmented_text_group, segmented_text_item,
+    status_badge, styled_menu, styled_menu_item, styled_menu_separator, surface_color, t,
+    text_color_role, trigger_layout_animation,
 };
 
 use cards::series_virtual_grid;
@@ -32,7 +32,8 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
     let viewport_w = signal(if is_mobile { 390.0_f32 } else { 800.0_f32 });
     let scroll_viewport_h = signal(0.0_f32);
     let scroll_y = signal(0.0_f32);
-    let compact = computed(move || ViewportClass::from_width(viewport_w.get(), is_mobile).is_compact());
+    let compact =
+        computed(move || ViewportClass::from_width(viewport_w.get(), is_mobile).is_compact());
     let cols = computed(move || {
         let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
         metrics.grid_columns_and_width(inner_w).0
@@ -46,7 +47,7 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
 
     effect(move || {
         if store::search_focus_seq() > 0 && !is_favorites && !compact.get_untracked() {
-            let sr = search_ref.clone();
+            let sr = search_ref;
             spawn(async move {
                 sr.focus();
             });
@@ -81,7 +82,11 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
     view()
         .flex_1()
         .h_full()
-        .pt(px(if is_mobile { 10.0 } else { metrics.page_padding }))
+        .pt(px(if is_mobile {
+            10.0
+        } else {
+            metrics.page_padding
+        }))
         .gap_3()
         .on_layout(move |b: &Bounds<Points>| {
             let w = b.size.width.0;
@@ -94,7 +99,13 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
                 .pl(px(pad_l))
                 .pr(px(pad_r))
                 .gap_3()
-                .child(header(is_favorites, series_list, is_mobile, compact, search_ref))
+                .child(header(
+                    is_favorites,
+                    series_list,
+                    is_mobile,
+                    compact,
+                    search_ref,
+                ))
                 .child(filter_and_sort_bar(is_favorites, compact))
                 .child(when(
                     move || !is_favorites && store::select_mode() && store::selected_count() > 0,
@@ -125,9 +136,10 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
                         .gap_3()
                         .child(continue_reading_banner(is_favorites, compact))
                         .child(
-                            when(move || series_list.with(Vec::is_empty), move || {
-                                library_empty(is_favorites)
-                            })
+                            when(
+                                move || series_list.with(Vec::is_empty),
+                                move || library_empty(is_favorites),
+                            )
                             .otherwise(move || {
                                 dynamic(move || {
                                     let c = cols.get();
@@ -169,29 +181,36 @@ fn header(
         ValueTone::Neutral,
     );
 
-    let select_btn = when(move || !is_favorites, move || {
-        let btn = action_with_icon(
-            ButtonKind::Secondary,
-            icons::CHECK_SQUARE,
-            move || {
-                SharedString::from(if store::select_mode() {
-                    t("BatchExit")
-                } else {
-                    t("LibrarySelect")
-                })
-            },
-            || false,
-            || {
-                trigger_layout_animation(MotionToken::Layout);
-                store::toggle_select_mode();
-            },
-        );
-        if is_mobile {
-            view().min_h(px(44.0)).justify_center().child(btn).into_element()
-        } else {
-            btn.into_element()
-        }
-    });
+    let select_btn = when(
+        move || !is_favorites,
+        move || {
+            let btn = action_with_icon(
+                ButtonKind::Secondary,
+                icons::CHECK_SQUARE,
+                move || {
+                    SharedString::from(if store::select_mode() {
+                        t("BatchExit")
+                    } else {
+                        t("LibrarySelect")
+                    })
+                },
+                || false,
+                || {
+                    trigger_layout_animation(MotionToken::Layout);
+                    store::toggle_select_mode();
+                },
+            );
+            if is_mobile {
+                view()
+                    .min_h(px(44.0))
+                    .justify_center()
+                    .child(btn)
+                    .into_element()
+            } else {
+                btn.into_element()
+            }
+        },
+    );
 
     view()
         .flex_row()
@@ -203,19 +222,22 @@ fn header(
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(when(move || !compact.get(), move || {
-                    text(move || {
-                        if is_favorites {
-                            t("NavFavorites")
-                        } else {
-                            t("LibrarySeriesHeader")
-                        }
-                    })
-                    .role(AccessibilityRole::Header)
-                    .text_lg()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(move || text_color_role(TextRole::Primary))
-                }))
+                .child(when(
+                    move || !compact.get(),
+                    move || {
+                        text(move || {
+                            if is_favorites {
+                                t("NavFavorites")
+                            } else {
+                                t("LibrarySeriesHeader")
+                            }
+                        })
+                        .role(AccessibilityRole::Header)
+                        .text_lg()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(move || text_color_role(TextRole::Primary))
+                    },
+                ))
                 .child(badge),
         )
         .child(
@@ -223,30 +245,36 @@ fn header(
                 .flex_row()
                 .items_center()
                 .gap_2()
-                .child(when(move || !compact.get() && !is_favorites, move || {
-                    let sr = search_ref.clone();
-                    view().w(px(240.0)).child(
-                        search_input_reactive(
-                            store::search_query,
-                            move || t("LibrarySearch").to_owned(),
-                            move || SharedString::from(t("LibrarySearch")),
-                            |q| store::set_search_query(q),
-                            || store::set_search_query(""),
+                .child(when(
+                    move || !compact.get() && !is_favorites,
+                    move || {
+                        let sr = search_ref;
+                        view().w(px(240.0)).child(
+                            search_input_reactive(
+                                store::search_query,
+                                move || t("LibrarySearch").to_owned(),
+                                move || SharedString::from(t("LibrarySearch")),
+                                |q| store::set_search_query(q),
+                                || store::set_search_query(""),
+                            )
+                            .element_ref(&sr),
                         )
-                        .element_ref(&sr),
-                    )
-                }))
-                .child(when(move || !compact.get(), || {
-                    icon_action_spinning_with_tip(
-                        IconKind::Secondary,
-                        icons::REFRESH,
-                        move || SharedString::from(t("LibraryRefresh")),
-                        move || SharedString::from(t("LibraryRefresh")),
-                        store::is_scanning,
-                        store::is_scanning,
-                        store::scan_library,
-                    )
-                }))
+                    },
+                ))
+                .child(when(
+                    move || !compact.get(),
+                    || {
+                        icon_action_spinning_with_tip(
+                            IconKind::Secondary,
+                            icons::REFRESH,
+                            move || SharedString::from(t("LibraryRefresh")),
+                            move || SharedString::from(t("LibraryRefresh")),
+                            store::is_scanning,
+                            store::is_scanning,
+                            store::scan_library,
+                        )
+                    },
+                ))
                 .child(select_btn),
         )
 }
@@ -322,8 +350,13 @@ fn continue_reading_banner(is_favorites: bool, compact: Memo<bool>) -> impl Into
                                                             x.page_index as usize,
                                                             x.image_count as usize,
                                                         ) {
-                                                            Some(pct) if !x.chapter_name.is_empty() => {
-                                                                format!("{} · {pct}", x.chapter_name)
+                                                            Some(pct)
+                                                                if !x.chapter_name.is_empty() =>
+                                                            {
+                                                                format!(
+                                                                    "{} · {pct}",
+                                                                    x.chapter_name
+                                                                )
                                                             }
                                                             Some(pct) => pct,
                                                             None => x.chapter_name.clone(),
@@ -337,7 +370,10 @@ fn continue_reading_banner(is_favorites: bool, compact: Memo<bool>) -> impl Into
                                                         if x.chapter_name.is_empty() {
                                                             progress
                                                         } else {
-                                                            format!("{} · {progress}", x.chapter_name)
+                                                            format!(
+                                                                "{} · {progress}",
+                                                                x.chapter_name
+                                                            )
                                                         }
                                                     }
                                                 })
@@ -353,17 +389,20 @@ fn continue_reading_banner(is_favorites: bool, compact: Memo<bool>) -> impl Into
                 )
                 .child(
                     view().flex_shrink_0().child(
-                        when(move || compact.get(), move || {
-                            action_sm(
-                                ButtonKind::Primary,
-                                move || SharedString::from(t("ContinueReading")),
-                                move || {
-                                    if let Some(info) = info_memo.get_untracked() {
-                                        store::open_reader(info.series_path, info.chapter_path);
-                                    }
-                                },
-                            )
-                        })
+                        when(
+                            move || compact.get(),
+                            move || {
+                                action_sm(
+                                    ButtonKind::Primary,
+                                    move || SharedString::from(t("ContinueReading")),
+                                    move || {
+                                        if let Some(info) = info_memo.get_untracked() {
+                                            store::open_reader(info.series_path, info.chapter_path);
+                                        }
+                                    },
+                                )
+                            },
+                        )
                         .otherwise(move || {
                             action_with_icon(
                                 ButtonKind::Primary,
@@ -418,13 +457,16 @@ fn filter_chips_row(is_favorites: bool) -> impl IntoElement {
             move || SharedString::from(t("LibraryFilterOnHold")),
             || store::set_status_filter(LibraryFilter::OnHold),
         ))
-        .child(when(move || !is_favorites, || {
-            filter_chip(
-                || store::status_filter() == LibraryFilter::Favorites,
-                move || SharedString::from(t("LibraryFilterFavorites")),
-                || store::set_status_filter(LibraryFilter::Favorites),
-            )
-        }))
+        .child(when(
+            move || !is_favorites,
+            || {
+                filter_chip(
+                    || store::status_filter() == LibraryFilter::Favorites,
+                    move || SharedString::from(t("LibraryFilterFavorites")),
+                    || store::set_status_filter(LibraryFilter::Favorites),
+                )
+            },
+        ))
 }
 
 fn sort_segmented() -> impl IntoElement {
@@ -456,12 +498,10 @@ fn sort_segmented() -> impl IntoElement {
 }
 
 fn filter_and_sort_bar(is_favorites: bool, compact: Memo<bool>) -> impl IntoElement {
-    when(move || compact.get(), move || {
-        scroll()
-            .w_full()
-            .horizontal()
-            .scrollbar(false)
-            .child(
+    when(
+        move || compact.get(),
+        move || {
+            scroll().w_full().horizontal().scrollbar(false).child(
                 view()
                     .flex_row()
                     .items_center()
@@ -469,7 +509,8 @@ fn filter_and_sort_bar(is_favorites: bool, compact: Memo<bool>) -> impl IntoElem
                     .child(filter_chips_row(is_favorites))
                     .child(sort_segmented()),
             )
-    })
+        },
+    )
     .otherwise(move || {
         view()
             .flex_row()

@@ -7,17 +7,17 @@ mod hero;
 use std::path::Path;
 
 use bento::shell::{
-    bottom_scroll_clearance, effective_safe_insets, is_mobile_platform, page_horizontal_padding,
-    ViewportClass,
+    ViewportClass, bottom_scroll_clearance, effective_safe_insets, is_mobile_platform,
+    page_horizontal_padding,
 };
 use nsh_core::prelude::*;
 
 use crate::db::models::ReadingStatus;
 use crate::store::{self, DetailTransitionKind};
 use crate::ui::{
+    BorderRole, ButtonKind, IconKind, MotionToken, NAVIGATION_MS, NAVIGATION_SHIFT_PT, SurfaceRole,
     action_with_icon, border_color, detail_favorite_button, empty_state, filter_chip,
     icon_action_with_tip, icons, is_reduced_motion, surface_color, t, trigger_layout_animation,
-    BorderRole, ButtonKind, IconKind, MotionToken, SurfaceRole, NAVIGATION_MS, NAVIGATION_SHIFT_PT,
 };
 
 use chapters::chapters_section;
@@ -65,12 +65,15 @@ pub fn detail_screen() -> impl IntoElement {
         })
         .child(detail_toolbar(is_mobile, compact))
         .child(
-            when(move || store::detail().is_none(), || {
-                empty_state(
-                    move || SharedString::from(t("LibraryChapterHeader")),
-                    || SharedString::from(""),
-                )
-            })
+            when(
+                move || store::detail().is_none(),
+                || {
+                    empty_state(
+                        move || SharedString::from(t("LibraryChapterHeader")),
+                        || SharedString::from(""),
+                    )
+                },
+            )
             .otherwise(move || {
                 scroll()
                     .flex_1()
@@ -195,12 +198,20 @@ fn detail_toolbar(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
         .items_center()
         .gap_2()
         .child(if is_mobile {
-            view().min_h(px(44.0)).justify_center().child(back_btn).into_element()
+            view()
+                .min_h(px(44.0))
+                .justify_center()
+                .child(back_btn)
+                .into_element()
         } else {
             back_btn.into_element()
         })
         .child(if is_mobile {
-            view().min_h(px(44.0)).justify_center().child(edit_btn).into_element()
+            view()
+                .min_h(px(44.0))
+                .justify_center()
+                .child(edit_btn)
+                .into_element()
         } else {
             edit_btn.into_element()
         });
@@ -210,22 +221,26 @@ fn detail_toolbar(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
         .items_center()
         .gap_2()
         .child(fav_btn)
-        .child(when(move || !is_mobile, || {
-            icon_action_with_tip(
-                IconKind::Secondary,
-                icons::FOLDER_OPEN,
-                move || SharedString::from(t("SettingsOpenDir")),
-                move || SharedString::from(t("SettingsOpenDir")),
-                || false,
-                || {
-                    if let Some(d) = untracked(store::detail) {
-                        if let Err(err) = bento::shell::reveal_in_file_manager(Path::new(&d.path)) {
+        .child(when(
+            move || !is_mobile,
+            || {
+                icon_action_with_tip(
+                    IconKind::Secondary,
+                    icons::FOLDER_OPEN,
+                    move || SharedString::from(t("SettingsOpenDir")),
+                    move || SharedString::from(t("SettingsOpenDir")),
+                    || false,
+                    || {
+                        if let Some(d) = untracked(store::detail)
+                            && let Err(err) =
+                                bento::shell::reveal_in_file_manager(Path::new(&d.path))
+                        {
                             store::notices().notify_bad(err.to_string());
                         }
-                    }
-                },
-            )
-        }));
+                    },
+                )
+            },
+        ));
 
     view()
         .w_full()
@@ -254,11 +269,14 @@ fn detail_toolbar(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
                 .child(when(move || !compact.get(), status_chips_row))
                 .child(right_group),
         )
-        .child(when(move || compact.get(), || {
-            scroll()
-                .w_full()
-                .horizontal()
-                .scrollbar(false)
-                .child(status_chips_row())
-        }))
+        .child(when(
+            move || compact.get(),
+            || {
+                scroll()
+                    .w_full()
+                    .horizontal()
+                    .scrollbar(false)
+                    .child(status_chips_row())
+            },
+        ))
 }

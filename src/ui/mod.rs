@@ -3,9 +3,9 @@
 pub mod icons;
 
 pub use bento::motion::{
+    MotionToken, NAVIGATION_MS, NAVIGATION_SHIFT_PT, PRESS_ICON_SCALE, PRESS_SCALE,
     effective_duration_for, effective_scale, is_reduced_motion, layout_animation,
-    shared_element_transition, trigger_layout_animation, MotionToken, NAVIGATION_MS,
-    NAVIGATION_SHIFT_PT, PRESS_ICON_SCALE, PRESS_SCALE,
+    shared_element_transition, trigger_layout_animation,
 };
 pub use bento::ui::color;
 pub use bento::ui::*;
@@ -363,11 +363,9 @@ pub fn series_card_touch_action_button<M>(
                 .bg(move || surface_color(SurfaceRole::Raised).opacity(0.92))
                 .items_center()
                 .justify_center()
-                .child(icons::svg_icon(
-                    icons::MORE_HORIZONTAL,
-                    15.0,
-                    move || text_color_role(TextRole::Primary),
-                )),
+                .child(icons::svg_icon(icons::MORE_HORIZONTAL, 15.0, move || {
+                    text_color_role(TextRole::Primary)
+                })),
         )
 }
 

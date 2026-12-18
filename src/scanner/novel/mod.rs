@@ -57,8 +57,6 @@ pub fn load_novel_chapter(chapter_path: &str) -> Result<Vec<NovelBlock>, String>
     }
 
     let raw = txt::read_text_file(chapter_path)?;
-    let title = Path::new(chapter_path)
-        .file_stem()
-        .and_then(|s| s.to_str());
+    let title = Path::new(chapter_path).file_stem().and_then(|s| s.to_str());
     Ok(txt::plain_text_to_blocks(title, &raw))
 }

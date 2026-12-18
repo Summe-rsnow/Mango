@@ -1,33 +1,21 @@
 //! Image source resolution for disk comic pages and CBZ/ZIP archive entries.
 //!
-//! Delegates bounded LRU caching, magic-byte MIME detection, dimension parsing,
-//! and base64 data-URI encoding to [`mochi::image_cache`].
+//! Delegates bounded LRU caching (`BoundedImageCache`), magic-byte MIME detection,
+//! local disk loading, and base64 data-URI encoding to [`mochi::image_cache`].
 
 use std::path::Path;
 use std::sync::LazyLock;
 
-use mochi::image_cache::{
-    cached_image_from_bytes, clean_canonical_path, dimensions_from_file, ImageLruCache,
-};
-pub use mochi::image_cache::{mime_from_bytes, to_data_url, MAX_IMAGE_SIZE};
 pub use mochi::ImageCacheStats;
+use mochi::image_cache::{
+    BoundedImageCache, cached_image_from_bytes, load_local_file_image_src, read_local_file_bytes,
+};
+pub use mochi::image_cache::{MAX_IMAGE_SIZE, mime_from_bytes, to_data_url};
 use nsh_core::element::ImageSrc;
-use nsh_core::geometry::{px, size};
-use parking_lot::Mutex;
 
 use crate::scanner::archive;
 
-const CACHE_MAX_ENTRIES: usize = 96;
-const CACHE_MAX_BYTES: usize = 64 * 1024 * 1024;
-const CACHE_MAX_DECODED_BYTES: usize = 256 * 1024 * 1024;
-
-static ARCHIVE_CACHE: LazyLock<Mutex<ImageLruCache>> = LazyLock::new(|| {
-    Mutex::new(ImageLruCache::with_decoded_budget(
-        CACHE_MAX_ENTRIES,
-        CACHE_MAX_BYTES,
-        CACHE_MAX_DECODED_BYTES,
-    ))
-});
+static ARCHIVE_CACHE: LazyLock<BoundedImageCache> = LazyLock::new(BoundedImageCache::standard);
 
 /// Resolves a comic page or cover path (`disk_path` or `archive_path::inner_path`) into an NSH [`ImageSrc`]
 /// populated with natural dimensions for layout sizing.
@@ -37,7 +25,7 @@ pub fn load_image_src(path: &str) -> Result<ImageSrc, String> {
     }
 
     if let Some((archive_path, inner_path)) = path.split_once("::") {
-        if let Some(cached) = ARCHIVE_CACHE.lock().get(path) {
+        if let Some(cached) = ARCHIVE_CACHE.get(path) {
             return Ok(cached.to_image_src());
         }
         let data = archive::read_archive_image(archive_path, inner_path)?;
@@ -50,28 +38,11 @@ pub fn load_image_src(path: &str) -> Result<ImageSrc, String> {
         }
         let cached = cached_image_from_bytes(&data);
         let src = cached.to_image_src();
-        ARCHIVE_CACHE.lock().insert(path.to_owned(), cached);
+        ARCHIVE_CACHE.insert(path.to_owned(), cached);
         return Ok(src);
     }
 
-    let canonical = Path::new(path)
-        .canonicalize()
-        .map_err(|_| format!("Invalid image path: {path}"))?;
-    let meta =
-        std::fs::metadata(&canonical).map_err(|_| format!("Image not found: {path}"))?;
-    if !meta.is_file() {
-        return Err(format!("Image path is not a file: {path}"));
-    }
-    if meta.len() > MAX_IMAGE_SIZE {
-        return Err(format!(
-            "Image too large ({} MB, max {} MB)",
-            meta.len() / (1024 * 1024),
-            MAX_IMAGE_SIZE / (1024 * 1024)
-        ));
-    }
-
-    let (width, height) = dimensions_from_file(&canonical);
-    Ok(ImageSrc::from(clean_canonical_path(&canonical)).size(size(px(width), px(height))))
+    load_local_file_image_src(Path::new(path))
 }
 
 /// Reads raw image bytes from a local disk path or `archive_path::inner_path` entry.
@@ -90,48 +61,33 @@ pub fn read_image_bytes(path: &str) -> Result<Vec<u8>, String> {
         }
         return Ok(data);
     }
-    let canonical = Path::new(path)
-        .canonicalize()
-        .map_err(|_| format!("Invalid image path: {path}"))?;
-    let meta =
-        std::fs::metadata(&canonical).map_err(|_| format!("Image not found: {path}"))?;
-    if !meta.is_file() {
-        return Err(format!("Image path is not a file: {path}"));
-    }
-    if meta.len() > MAX_IMAGE_SIZE {
-        return Err(format!(
-            "Image too large ({} MB, max {} MB)",
-            meta.len() / (1024 * 1024),
-            MAX_IMAGE_SIZE / (1024 * 1024)
-        ));
-    }
-    std::fs::read(&canonical).map_err(|e| format!("Failed to read image: {e}"))
+    read_local_file_bytes(Path::new(path))
 }
 
 /// Clears the bounded archive data-URI LRU cache.
 pub fn clear_cache() {
-    ARCHIVE_CACHE.lock().clear();
+    ARCHIVE_CACHE.clear();
 }
 
 /// Trims the archive image cache down to one-third of its current footprint on backgrounding.
 pub fn trim_on_background() {
-    ARCHIVE_CACHE.lock().trim_fraction(1, 3);
+    ARCHIVE_CACHE.trim_on_background();
 }
 
 /// Returns a snapshot of current archive cache entries, encoded bytes, and estimated decoded RGBA bytes.
 pub fn cache_stats() -> ImageCacheStats {
-    ARCHIVE_CACHE.lock().stats()
+    ARCHIVE_CACHE.stats()
 }
 
 /// Returns the number of cached archive image data URIs.
 pub fn cache_len() -> usize {
-    ARCHIVE_CACHE.lock().len()
+    ARCHIVE_CACHE.len()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mochi::image_cache::dimensions_from_bytes;
+    use mochi::image_cache::{dimensions_from_bytes, dimensions_from_file};
     use std::io::Write;
     use tempfile::tempdir;
     use zip::write::SimpleFileOptions;

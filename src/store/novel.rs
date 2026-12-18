@@ -9,9 +9,9 @@ use crate::db::operations;
 use crate::novel::{NovelBlock, NovelColumns, NovelPageMode, NovelThemePreset};
 use crate::scanner;
 
+use super::navigate;
 use super::reader::{reader_flush_progress, schedule_debounced_progress_save};
 use super::state::{request_reader_image, *};
-use super::navigate;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NovelStartPos {
@@ -129,8 +129,8 @@ pub fn novel_prev_chapter() {
     if idx == 0 {
         return;
     }
-    let next_ch = reader_chapters_sig()
-        .with_untracked(|c| c.0.get(idx - 1).map(|ch| ch.path.clone()));
+    let next_ch =
+        reader_chapters_sig().with_untracked(|c| c.0.get(idx - 1).map(|ch| ch.path.clone()));
     if let Some(p) = next_ch {
         switch_novel_chapter(p);
     }
@@ -142,8 +142,8 @@ pub fn novel_prev_chapter_at_end() {
     if idx == 0 {
         return;
     }
-    let next_ch = reader_chapters_sig()
-        .with_untracked(|c| c.0.get(idx - 1).map(|ch| ch.path.clone()));
+    let next_ch =
+        reader_chapters_sig().with_untracked(|c| c.0.get(idx - 1).map(|ch| ch.path.clone()));
     if let Some(p) = next_ch {
         switch_novel_chapter_at(p, usize::MAX);
     }
@@ -151,8 +151,8 @@ pub fn novel_prev_chapter_at_end() {
 
 pub fn novel_next_chapter() {
     let idx = reader_chapter_idx_sig().get_untracked().0;
-    let next_ch = reader_chapters_sig()
-        .with_untracked(|c| c.0.get(idx + 1).map(|ch| ch.path.clone()));
+    let next_ch =
+        reader_chapters_sig().with_untracked(|c| c.0.get(idx + 1).map(|ch| ch.path.clone()));
     if let Some(p) = next_ch {
         switch_novel_chapter(p);
     }
@@ -164,11 +164,7 @@ pub fn set_novel_char_offset(offset: usize) {
     schedule_debounced_progress_save();
 }
 
-fn load_novel_chapter_async(
-    series_path: String,
-    chapter_path: String,
-    start_pos: NovelStartPos,
-) {
+fn load_novel_chapter_async(series_path: String, chapter_path: String, start_pos: NovelStartPos) {
     let Some(db_arc) = current_db() else {
         reader_loading_sig().set(ReaderLoadingState(false));
         return;

@@ -353,6 +353,143 @@ pub fn import_book_files(paths: Vec<PathBuf>) {
     import_book_files_to_dir(paths, crate::paths::default_library_dir());
 }
 
+pub(crate) fn is_ephemeral_picker_cache(path: &Path) -> bool {
+    path.components().any(|c| {
+        c.as_os_str()
+            .to_str()
+            .is_some_and(|s| s.starts_with("nsh-picked-"))
+    })
+}
+
+fn unique_dir_dest(parent: &Path, name: &str) -> PathBuf {
+    let sanitized = if name.trim().is_empty() {
+        "imported-folder"
+    } else {
+        name.trim()
+    };
+    let primary = parent.join(sanitized);
+    if !primary.exists() {
+        return primary;
+    }
+    for n in 1usize..10_000 {
+        let candidate = parent.join(format!("{sanitized} ({n})"));
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    parent.join(format!(
+        "{sanitized}_{}",
+        chrono::Utc::now().timestamp_millis()
+    ))
+}
+
+fn copy_dir_recursive(src: &Path, dest: &Path) -> Result<usize, String> {
+    std::fs::create_dir_all(dest).map_err(|e| format!("create dir {}: {e}", dest.display()))?;
+    let mut files_copied = 0usize;
+    let entries = std::fs::read_dir(src).map_err(|e| format!("read dir {}: {e}", src.display()))?;
+    for entry in entries.flatten() {
+        let child_src = entry.path();
+        let Some(name) = child_src.file_name() else {
+            continue;
+        };
+        let child_dest = dest.join(name);
+        if child_src.is_dir() {
+            files_copied += copy_dir_recursive(&child_src, &child_dest)?;
+        } else if child_src.is_file() {
+            std::fs::copy(&child_src, &child_dest).map_err(|e| {
+                format!(
+                    "copy {} to {}: {e}",
+                    child_src.display(),
+                    child_dest.display()
+                )
+            })?;
+            files_copied += 1;
+        }
+    }
+    Ok(files_copied)
+}
+
+pub(crate) fn copy_picked_dirs_into(
+    paths: &[PathBuf],
+    library_dir: &Path,
+) -> Result<usize, String> {
+    std::fs::create_dir_all(library_dir)
+        .map_err(|e| format!("create library directory {}: {e}", library_dir.display()))?;
+    let mut copied_dirs = 0usize;
+    for src in paths {
+        if !src.is_dir() {
+            continue;
+        }
+        let folder_name = src
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("imported-folder");
+        let dest = unique_dir_dest(library_dir, folder_name);
+        let _ = copy_dir_recursive(src, &dest)?;
+        copied_dirs += 1;
+    }
+    Ok(copied_dirs)
+}
+
+/// Imports user-picked directories from native folder pickers (`OpenDialog::folders()`).
+///
+/// On Android, NSH extracts SAF folder picks into an ephemeral `cache/nsh-picked-*` directory;
+/// those folders are persistently copied into [`crate::paths::default_library_dir`] so they survive
+/// cache cleanup and support single-series folders seamlessly. Persistent directories are added
+/// as root directories directly.
+pub fn import_picked_dirs(paths: Vec<PathBuf>) {
+    import_picked_dirs_to_library(paths, crate::paths::default_library_dir());
+}
+
+pub(crate) fn import_picked_dirs_to_library(paths: Vec<PathBuf>, library_dir: PathBuf) {
+    if paths.is_empty() {
+        return;
+    }
+    let mut ephemeral = Vec::new();
+    let mut persistent = Vec::new();
+    for p in paths {
+        if bento::shell::is_mobile_platform() || is_ephemeral_picker_cache(&p) {
+            ephemeral.push(p);
+        } else {
+            persistent.push(p);
+        }
+    }
+    for p in persistent {
+        super::add_root_dir(p.to_string_lossy().into_owned());
+    }
+    if ephemeral.is_empty() {
+        return;
+    }
+    let loc = locale_sig().get_untracked().0;
+    spawn_root(async move {
+        let dir_bg = library_dir.clone();
+        let res = blocking(move || copy_picked_dirs_into(&ephemeral, &dir_bg)).await;
+        match res {
+            Ok(Ok(count)) if count > 0 => {
+                let dir_str = library_dir.to_string_lossy().into_owned();
+                update_settings_and_persist(|s| {
+                    if !s.comic_root_dirs.contains(&dir_str) {
+                        s.comic_root_dirs.push(dir_str);
+                    }
+                });
+                let count_s = count.to_string();
+                notices().notify_ok(i18n::tf(loc, "NoticeDirsImported", &[("count", &count_s)]));
+                scan_library();
+            }
+            Ok(Ok(_)) => {
+                notices().notify_warn(i18n::t(loc, "NoticeImportNoValidFiles"));
+            }
+            Ok(Err(err)) => {
+                notices().notify_bad(i18n::tf(loc, "NoticeDirPickFailed", &[("err", &err)]));
+            }
+            Err(err) => {
+                let err_s = err.to_string();
+                notices().notify_bad(i18n::tf(loc, "NoticeDirPickFailed", &[("err", &err_s)]));
+            }
+        }
+    });
+}
+
 pub(crate) fn import_book_files_to_dir(paths: Vec<PathBuf>, target_dir: PathBuf) {
     if paths.is_empty() {
         return;

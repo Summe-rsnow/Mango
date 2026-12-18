@@ -1,6 +1,7 @@
 //! App settings, locale, theme, accent color, root directories, and update checks.
 
 use std::collections::HashSet;
+use std::path::Path;
 
 use bento::motion::MotionPreference;
 use bento::shell::ThemeMode;
@@ -50,14 +51,16 @@ pub fn accent_color() -> String {
 }
 
 pub fn set_accent_color(accent: String) {
-    let trimmed = accent.trim().to_owned();
+    let trimmed = accent.trim();
     if trimmed.is_empty() {
         return;
     }
     let resolved = if trimmed.eq_ignore_ascii_case("default") {
         "default".to_owned()
-    } else if bento::theme_accent::resolve_accent_hex(&trimmed).is_some() {
-        trimmed
+    } else if trimmed.eq_ignore_ascii_case("system") {
+        "system".to_owned()
+    } else if bento::theme_accent::resolve_accent_hex(trimmed).is_some() {
+        trimmed.to_owned()
     } else {
         return;
     };
@@ -148,6 +151,21 @@ pub fn add_root_dir(dir: String) {
     if trimmed.is_empty() {
         return;
     }
+    let loc = locale_sig().get_untracked().0;
+    let path = Path::new(&trimmed);
+    if !path.is_dir() {
+        notices().notify_bad(i18n::tf(loc, "NoticeDirInvalid", &[("path", &trimmed)]));
+        return;
+    }
+    if let Err(err) = std::fs::read_dir(path) {
+        let err_s = err.to_string();
+        notices().notify_bad(i18n::tf(
+            loc,
+            "NoticeDirUnreadable",
+            &[("path", &trimmed), ("err", &err_s)],
+        ));
+        return;
+    }
     let mut added = false;
     update_settings_and_persist(|s| {
         if !s.comic_root_dirs.contains(&trimmed) {
@@ -156,7 +174,6 @@ pub fn add_root_dir(dir: String) {
         }
     });
     if added {
-        let loc = locale_sig().get_untracked().0;
         notices().notify_ok(i18n::t(loc, "NoticeDirAdded"));
         scan_library();
     }

@@ -234,6 +234,7 @@ pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
                 continue;
             }
         };
+        let count_before_root = result.len();
         for entry in entries.flatten() {
             let path = entry.path();
             let Some(path_str) = path.to_str().map(str::to_owned) else {
@@ -307,6 +308,41 @@ pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
             {
                 result.push(SeriesSummary {
                     path: path_str,
+                    name: scanned.name,
+                    chapter_count: scanned.chapters.len(),
+                    cover_path: scanned.cover_path,
+                    is_favorite: false,
+                    status: ReadingStatus::None,
+                    summary: scanned.summary,
+                    media_kind: MediaKind::Novel,
+                });
+            }
+        }
+        // Fallback when user selects a single comic or txt-novel series directory directly as a root dir.
+        if result.len() == count_before_root {
+            let direct_images = scan_images(root);
+            if !direct_images.is_empty() {
+                let name = root_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .unwrap_or(root)
+                    .to_owned();
+                let cover = direct_images.first().cloned();
+                result.push(SeriesSummary {
+                    path: root.to_owned(),
+                    name,
+                    chapter_count: 1,
+                    cover_path: cover,
+                    is_favorite: false,
+                    status: ReadingStatus::None,
+                    summary: None,
+                    media_kind: MediaKind::Comic,
+                });
+            } else if let Some(scanned) = novel::scan_txt_folder(root)
+                && !scanned.chapters.is_empty()
+            {
+                result.push(SeriesSummary {
+                    path: root.to_owned(),
                     name: scanned.name,
                     chapter_count: scanned.chapters.len(),
                     cover_path: scanned.cover_path,

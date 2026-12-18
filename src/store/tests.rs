@@ -233,3 +233,34 @@ fn mango_keymap_registry_defaults_reject_f11_detect_conflicts_and_roundtrip_json
         None
     );
 }
+
+#[test]
+fn picked_ephemeral_dirs_copy_persistently_and_direct_series_root_scans() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cache_pick = tmp
+        .path()
+        .join("nsh-picked-deadbeef")
+        .join("0")
+        .join("DirectComic");
+    std::fs::create_dir_all(&cache_pick).unwrap();
+    std::fs::write(cache_pick.join("001.jpg"), b"fakeimg").unwrap();
+
+    assert!(library::is_ephemeral_picker_cache(&cache_pick));
+    assert!(!library::is_ephemeral_picker_cache(tmp.path()));
+
+    // Copy ephemeral picked folder persistently into default library dir
+    let lib_dir = tmp.path().join("library");
+    let copied =
+        library::copy_picked_dirs_into(std::slice::from_ref(&cache_pick), &lib_dir).unwrap();
+    assert_eq!(copied, 1);
+    assert!(lib_dir.join("DirectComic").join("001.jpg").is_file());
+
+    // Scanning either the library dir or the direct comic folder yields the series
+    let via_lib = crate::scanner::scan_library(&[lib_dir.to_string_lossy().into_owned()]);
+    assert_eq!(via_lib.len(), 1);
+    assert_eq!(via_lib[0].name, "DirectComic");
+
+    let direct_scan = crate::scanner::scan_library(&[cache_pick.to_string_lossy().into_owned()]);
+    assert_eq!(direct_scan.len(), 1);
+    assert_eq!(direct_scan[0].name, "DirectComic");
+}

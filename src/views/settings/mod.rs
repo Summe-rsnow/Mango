@@ -13,6 +13,7 @@ use nsh_base::theme;
 use nsh_core::file_dialog::{FileFilter, OpenDialog};
 use nsh_core::prelude::*;
 
+use crate::i18n;
 use crate::store;
 use crate::ui::{
     BorderRole, ButtonKind, IconKind, RadiusTier, SurfaceRole, TextRole, action, action_busy,
@@ -55,6 +56,7 @@ pub(super) fn responsive_setting_row(
                 view()
                     .w_full()
                     .min_h(px(44.0))
+                    .items_start()
                     .justify_center()
                     .child(control),
             )
@@ -114,7 +116,7 @@ fn library_directories_card(is_mobile: bool) -> impl IntoElement {
         || false,
         || {
             spawn(async move {
-                let dialog = OpenDialog::files().filter(FileFilter::new(
+                let dialog = OpenDialog::files().multiple(true).filter(FileFilter::new(
                     t("DialogBookFilter"),
                     ["cbz", "zip", "epub", "txt"],
                 ));
@@ -135,13 +137,13 @@ fn library_directories_card(is_mobile: bool) -> impl IntoElement {
         || {
             spawn(async move {
                 match pick_paths(OpenDialog::folders()).await {
-                    Ok(Some(paths)) => {
-                        for p in paths {
-                            store::add_root_dir(p.to_string_lossy().into_owned());
-                        }
-                    }
+                    Ok(Some(paths)) => store::import_picked_dirs(paths),
                     Ok(None) => {}
-                    Err(err) => store::notices().notify_bad(err),
+                    Err(err) => {
+                        let msg =
+                            i18n::tf(store::locale(), "NoticeDirPickFailed", &[("err", &err)]);
+                        store::notices().notify_bad(msg);
+                    }
                 }
             });
         },

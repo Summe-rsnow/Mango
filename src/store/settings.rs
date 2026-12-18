@@ -125,17 +125,21 @@ pub fn set_motion_preference(pref: MotionPreference) {
     bento::motion::set_motion_preference(pref);
 }
 
-pub fn library_mobile_cols() -> usize {
-    if settings_sig().get().0.library_mobile_cols == 3 {
-        3
-    } else {
-        2
-    }
+pub fn card_size() -> bento::responsive::CardSize {
+    settings_sig().get().0.card_size
 }
 
-pub fn set_library_mobile_cols(cols: u8) {
-    let clamped = if cols == 3 { 3 } else { 2 };
-    update_settings_and_persist(|s| s.library_mobile_cols = clamped);
+pub fn set_card_size(size: bento::responsive::CardSize) {
+    update_settings_and_persist(|s| s.card_size = size);
+}
+
+pub fn haptics_enabled() -> bool {
+    settings_sig().get().0.haptics_enabled
+}
+
+pub fn set_haptics_enabled(enabled: bool) {
+    update_settings_and_persist(|s| s.haptics_enabled = enabled);
+    bento::motion::set_haptics_enabled(enabled);
 }
 
 pub fn reader_orientation_lock() -> ReaderOrientationLock {

@@ -1,5 +1,6 @@
 //! Appearance & Language settings card.
 
+use bento::responsive::CardSize;
 use bento::ui::motion_preference_picker;
 use nsh_base::theme;
 use nsh_core::prelude::*;
@@ -9,7 +10,7 @@ use crate::i18n::Locale;
 use crate::store;
 use crate::ui::{
     accent_color_picker, card, divider, icons, section_title_with_icon, segmented_text_group,
-    segmented_text_item, setting_row, t,
+    segmented_text_item, setting_row, t, toggle_switch_reactive,
 };
 
 use super::responsive_setting_row;
@@ -91,9 +92,36 @@ pub(super) fn appearance_language_card(is_mobile: bool) -> impl IntoElement {
                 )),
         )
         .child(divider())
+        .child(responsive_setting_row(
+            is_mobile,
+            move || SharedString::from(t("SettingsCardSize")),
+            move || SharedString::from(t("SettingsCardSizeDesc")),
+            segmented_text_group()
+                .child(segmented_text_item(
+                    || store::card_size() == CardSize::Small,
+                    move || SharedString::from(t("SettingsCardSizeSmall")),
+                    || store::set_card_size(CardSize::Small),
+                ))
+                .child(segmented_text_item(
+                    || store::card_size() == CardSize::Large,
+                    move || SharedString::from(t("SettingsCardSizeLarge")),
+                    || store::set_card_size(CardSize::Large),
+                )),
+        ))
+        .child(divider())
         .child(setting_row(
             move || SharedString::from(t("SettingsMotionPref")),
             move || SharedString::from(t("SettingsMotionPrefDesc")),
             motion_preference_picker(store::motion_preference, store::set_motion_preference),
+        ))
+        .child(divider())
+        .child(setting_row(
+            move || SharedString::from(t("SettingsHaptics")),
+            move || SharedString::from(t("SettingsHapticsDesc")),
+            toggle_switch_reactive(
+                store::haptics_enabled,
+                move || SharedString::from(t("SettingsHaptics")),
+                store::set_haptics_enabled,
+            ),
         ))
 }

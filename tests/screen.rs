@@ -1601,23 +1601,23 @@ fn mobile_cols_filter_sheet_settings_about_and_detail_brief_collapse() -> Result
     app.press("id:test-add-root")?;
     app.wait_for("Alpha Manga")?;
 
-    // Mobile grid 2/3-col toggle & filter bottom sheet
-    assert!(app.screen().shows("2 列"));
-    app.press("2 列")?;
-    app.wait_for("3 列")?;
-    app.press("3 列")?;
-    app.wait_for("2 列")?;
+    // Library filter bottom sheet (2/3-col toggle moved into Settings as Small/Large card size)
+    assert!(!app.screen().shows("2 列") && !app.screen().shows("3 列"));
 
     app.press("id:library-filter-drawer-btn >> 筛选")?;
     app.wait_for("筛选与排序")?;
     app.press("label:筛选与排序 >> 漫画")?;
     app.wait_for_gone("筛选与排序", Duration::from_secs(2))?;
 
-    // Mobile Settings shows Motion Preference, inline About panel, and selectable System accent
+    // Mobile Settings shows Card Size (Small/Large), Motion Preference, Haptics toggle & About panel
     app.press("id:mobile-bottom-dock >> 设置")?;
     app.wait_for("动效偏好")?;
+    assert!(app.screen().shows("卡片大小"));
+    assert!(app.screen().shows("触感震动反馈"));
     assert!(app.screen().shows("Summe-rsnow/Mango"));
     assert!(app.screen().shows("打开发布页 (GitHub Releases)"));
+    app.press("小")?;
+    app.press("label:触感震动反馈")?;
     app.press("id:accent-chip-system")?;
 
     // Return to Library -> Detail collapsible summary + long author narrow width (`ISSUE-014`)
@@ -1650,5 +1650,7 @@ fn mobile_cols_filter_sheet_settings_about_and_detail_brief_collapse() -> Result
     let database = nsh_app_mango::db::open_at(&lib.db_path).expect("reopen db");
     let saved = nsh_app_mango::db::operations::get_settings(&database).expect("read settings");
     assert_eq!(saved.accent_color, "system");
+    assert_eq!(saved.card_size, bento::responsive::CardSize::Small);
+    assert!(saved.haptics_enabled);
     Ok(())
 }

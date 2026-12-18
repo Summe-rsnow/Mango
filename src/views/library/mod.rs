@@ -37,23 +37,14 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
     let scroll_y = signal(0.0_f32);
     let compact =
         computed(move || ViewportClass::from_width(viewport_w.get(), is_mobile).is_compact());
-    let grid_spec = CardGridSpec::media(is_mobile);
+    let grid_spec = computed(move || CardGridSpec::media_sized(is_mobile, store::card_size()));
     let cols = computed(move || {
-        if is_mobile {
-            store::library_mobile_cols()
-        } else {
-            let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
-            grid_columns_and_width_for(inner_w, grid_spec).0
-        }
+        let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
+        grid_columns_and_width_for(inner_w, grid_spec.get()).0
     });
     let card_w = computed(move || {
         let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
-        if is_mobile {
-            let c = store::library_mobile_cols() as f32;
-            ((inner_w - metrics.grid_gap * (c - 1.0) - 4.0) / c).clamp(80.0, 240.0)
-        } else {
-            grid_columns_and_width_for(inner_w, grid_spec).1
-        }
+        grid_columns_and_width_for(inner_w, grid_spec.get()).1
     });
     let scroll_key = if is_favorites { "favorites" } else { "library" };
     let search_ref = element_ref();
@@ -119,7 +110,7 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
                     compact,
                     search_ref,
                 ))
-                .child(filter_and_sort_bar(is_favorites, is_mobile, compact))
+                .child(filter_and_sort_bar(is_favorites, compact))
                 .child(when(
                     move || !is_favorites && store::select_mode() && store::selected_count() > 0,
                     batch_bar,
@@ -582,37 +573,7 @@ fn open_mobile_filter_sheet(is_favorites: bool) {
     });
 }
 
-fn filter_and_sort_bar(
-    is_favorites: bool,
-    is_mobile: bool,
-    compact: Memo<bool>,
-) -> impl IntoElement {
-    let mobile_cols_chip = move || {
-        when(
-            move || is_mobile,
-            || {
-                filter_chip(
-                    || store::library_mobile_cols() == 2,
-                    move || {
-                        SharedString::from(if store::library_mobile_cols() == 2 {
-                            t("LibraryCols2")
-                        } else {
-                            t("LibraryCols3")
-                        })
-                    },
-                    || {
-                        let next = if store::library_mobile_cols() == 2 {
-                            3
-                        } else {
-                            2
-                        };
-                        store::set_library_mobile_cols(next);
-                    },
-                )
-            },
-        )
-    };
-
+fn filter_and_sort_bar(is_favorites: bool, compact: Memo<bool>) -> impl IntoElement {
     when(
         move || compact.get(),
         move || {
@@ -635,8 +596,7 @@ fn filter_and_sort_bar(
                                 .items_center()
                                 .gap_2()
                                 .child(filter_chips_row(is_favorites))
-                                .child(sort_segmented())
-                                .child(mobile_cols_chip()),
+                                .child(sort_segmented()),
                         ),
                 )
         },

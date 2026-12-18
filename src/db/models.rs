@@ -130,7 +130,8 @@ pub struct AppSettings {
     pub novel_columns: NovelColumns,
     pub novel_convert_sc: bool,
     pub motion_preference: MotionPreference,
-    pub library_mobile_cols: u8,
+    pub card_size: bento::responsive::CardSize,
+    pub haptics_enabled: bool,
     pub reader_orientation_lock: ReaderOrientationLock,
 }
 
@@ -161,7 +162,8 @@ impl Default for AppSettings {
             novel_columns: NovelColumns::Single,
             novel_convert_sc: false,
             motion_preference: MotionPreference::default(),
-            library_mobile_cols: 2,
+            card_size: bento::responsive::CardSize::Large,
+            haptics_enabled: false,
             reader_orientation_lock: ReaderOrientationLock::default(),
         }
     }

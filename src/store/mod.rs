@@ -82,13 +82,13 @@ pub use reader::{
     toggle_reader_hud, toggle_reader_quick_settings,
 };
 pub use settings::{
-    about_open, accent_color, add_root_dir, check_for_updates, close_behavior,
-    close_behavior_untracked, library_mobile_cols, locale, manga_scroll_gap, motion_preference,
+    about_open, accent_color, add_root_dir, card_size, check_for_updates, close_behavior,
+    close_behavior_untracked, haptics_enabled, locale, manga_scroll_gap, motion_preference,
     reader_orientation_lock, reader_show_status_bar, remove_root_dir, set_about_open,
-    set_accent_color, set_auto_read_single, set_close_behavior, set_fit_mode,
-    set_library_mobile_cols, set_locale, set_manga_scroll_gap, set_motion_preference,
-    set_page_layout, set_reader_orientation_lock, set_reader_show_status_bar, set_reading_mode,
-    set_rtl, set_theme_mode, settings, theme_mode, toggle_locale, update_status,
+    set_accent_color, set_auto_read_single, set_card_size, set_close_behavior, set_fit_mode,
+    set_haptics_enabled, set_locale, set_manga_scroll_gap, set_motion_preference, set_page_layout,
+    set_reader_orientation_lock, set_reader_show_status_bar, set_reading_mode, set_rtl,
+    set_theme_mode, settings, theme_mode, toggle_locale, update_status,
 };
 pub use state::{
     ContinueReadingInfo, DetailTransitionFallback, DetailTransitionKind, DetailTransitionTelemetry,
@@ -132,6 +132,7 @@ pub fn init_with_db_path(db_path: Option<PathBuf>) {
             });
             loaded_settings.theme.apply();
             bento::motion::set_motion_preference(loaded_settings.motion_preference);
+            bento::motion::set_haptics_enabled(loaded_settings.haptics_enabled);
             if !loaded_settings.accent_color.is_empty() {
                 let _ = bento::theme_accent::apply_accent_theme(
                     crate::MANGO_THEME_JSON,

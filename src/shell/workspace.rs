@@ -16,6 +16,7 @@ pub(super) fn workspace() -> impl IntoElement {
         .min_w(px(0.0))
         .h_full()
         .relative()
+        .bg(move || surface_color(SurfaceRole::Base))
         .child(when(
             || matches!(store::active_tab_route(), Route::Library),
             || views::library_screen(false),

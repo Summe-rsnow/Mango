@@ -1613,11 +1613,12 @@ fn mobile_cols_filter_sheet_settings_about_and_detail_brief_collapse() -> Result
     app.press("label:筛选与排序 >> 漫画")?;
     app.wait_for_gone("筛选与排序", Duration::from_secs(2))?;
 
-    // Mobile Settings shows Motion Preference + inline About panel
+    // Mobile Settings shows Motion Preference, inline About panel, and selectable System accent
     app.press("id:mobile-bottom-dock >> 设置")?;
     app.wait_for("动效偏好")?;
     assert!(app.screen().shows("Summe-rsnow/Mango"));
     assert!(app.screen().shows("打开发布页 (GitHub Releases)"));
+    app.press("id:accent-chip-system")?;
 
     // Return to Library -> Detail collapsible summary + long author narrow width (`ISSUE-014`)
     app.press("id:mobile-bottom-dock >> 书库")?;
@@ -1645,5 +1646,9 @@ fn mobile_cols_filter_sheet_settings_about_and_detail_brief_collapse() -> Result
     app.press("收起简介")?;
     app.wait_for("展开简介")?;
 
+    drop(app);
+    let database = nsh_app_mango::db::open_at(&lib.db_path).expect("reopen db");
+    let saved = nsh_app_mango::db::operations::get_settings(&database).expect("read settings");
+    assert_eq!(saved.accent_color, "system");
     Ok(())
 }

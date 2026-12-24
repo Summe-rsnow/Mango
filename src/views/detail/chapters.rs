@@ -13,9 +13,9 @@ pub(super) fn chapters_section(is_mobile: bool, viewport_w: Signal<f32>) -> impl
     let chapters = computed(|| store::detail().map(|d| d.chapters).unwrap_or_default());
     let is_novel = computed(|| store::detail().is_some_and(|d| d.media_kind == MediaKind::Novel));
 
-    let (pad_l, pad_r) = page_horizontal_padding();
     let metrics = LayoutMetrics::current();
     let comic_cols = computed(move || {
+        let (pad_l, pad_r) = page_horizontal_padding();
         let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
         let tile_w = metrics.compute_tile_width(inner_w, 12.0);
         (((inner_w + 12.0) / (tile_w + 12.0)).floor() as usize).clamp(2, 4)

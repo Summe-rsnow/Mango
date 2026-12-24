@@ -31,7 +31,6 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
     let series_list = computed(move || store::filtered_series(is_favorites));
     let metrics = LayoutMetrics::current();
     let is_mobile = metrics.is_mobile;
-    let (pad_l, pad_r) = page_horizontal_padding();
     let viewport_w = signal(if is_mobile { 390.0_f32 } else { 800.0_f32 });
     let scroll_viewport_h = signal(0.0_f32);
     let scroll_y = signal(0.0_f32);
@@ -39,10 +38,12 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
         computed(move || ViewportClass::from_width(viewport_w.get(), is_mobile).is_compact());
     let grid_spec = computed(move || CardGridSpec::media_sized(is_mobile, store::card_size()));
     let cols = computed(move || {
+        let (pad_l, pad_r) = page_horizontal_padding();
         let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
         grid_columns_and_width_for(inner_w, grid_spec.get()).0
     });
     let card_w = computed(move || {
+        let (pad_l, pad_r) = page_horizontal_padding();
         let inner_w = (viewport_w.get() - pad_l - pad_r).max(120.0);
         grid_columns_and_width_for(inner_w, grid_spec.get()).1
     });
@@ -100,8 +101,8 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
         })
         .child(
             view()
-                .pl(px(pad_l))
-                .pr(px(pad_r))
+                .pl(move || px(page_horizontal_padding().0))
+                .pr(move || px(page_horizontal_padding().1))
                 .gap_3()
                 .child(header(
                     is_favorites,
@@ -120,6 +121,7 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
             scroll()
                 .flex_1()
                 .w_full()
+                .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
                 .on_layout(move |b: &Bounds<Points>| {
                     let h = b.size.height.0;
                     if h > 0.0 && (h - scroll_viewport_h.get_untracked()).abs() > 2.0 {
@@ -134,8 +136,8 @@ pub fn library_screen(is_favorites: bool) -> impl IntoElement {
                 .child(
                     view()
                         .w_full()
-                        .pl(px(pad_l))
-                        .pr(px(pad_r))
+                        .pl(move || px(page_horizontal_padding().0))
+                        .pr(move || px(page_horizontal_padding().1))
                         .pb(move || px(bottom_scroll_clearance()))
                         .gap_3()
                         .child(continue_reading_banner(is_favorites, compact))

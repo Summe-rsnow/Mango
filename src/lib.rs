@@ -70,6 +70,19 @@ pub fn App() -> impl IntoElement {
         }
     });
 
+    // Import local comic/novel files opened via OS / Android "Open with" (`fileTypes`, #7130)
+    spawn(async move {
+        loop {
+            let files = nsh_core::prelude::next_open_files().await;
+            if !files.is_empty() {
+                store::import_book_files(files);
+                if !matches!(untracked(store::route), store::Route::Library) {
+                    store::navigate(store::Route::Library);
+                }
+            }
+        }
+    });
+
     let root_content = || {
         view()
             .flex_1()

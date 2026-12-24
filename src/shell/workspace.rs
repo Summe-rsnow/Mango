@@ -1,6 +1,6 @@
 //! Workspace container routing primary tabs and native NavStack Detail transition.
 
-use bento::motion::shared_screen_animation;
+use bento::motion::{shared_screen_animation, slide_screen_animation};
 use bento::shell::{bind_aux_navigation, is_mobile_platform};
 use nsh_base::{nav_page, nav_stack};
 use nsh_core::prelude::*;
@@ -48,7 +48,7 @@ pub(super) fn workspace() -> impl IntoElement {
                 .animation(move || match store::detail_transition_kind() {
                     DetailTransitionKind::Instant => ScreenAnimation::None,
                     DetailTransitionKind::SharedElement => shared_screen_animation(),
-                    DetailTransitionKind::Navigation => ScreenAnimation::Default,
+                    DetailTransitionKind::Navigation => slide_screen_animation(),
                 })
                 .on_dismiss(|| {
                     if matches!(untracked(store::route), Route::Detail(_)) {

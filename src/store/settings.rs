@@ -156,31 +156,55 @@ pub fn add_root_dir(dir: String) {
         return;
     }
     let loc = locale_sig().get_untracked().0;
-    let path = Path::new(&trimmed);
-    if !path.is_dir() {
-        notices().notify_bad(i18n::tf(loc, "NoticeDirInvalid", &[("path", &trimmed)]));
-        return;
-    }
-    if let Err(err) = std::fs::read_dir(path) {
-        let err_s = err.to_string();
-        notices().notify_bad(i18n::tf(
-            loc,
-            "NoticeDirUnreadable",
-            &[("path", &trimmed), ("err", &err_s)],
-        ));
-        return;
-    }
-    let mut added = false;
-    update_settings_and_persist(|s| {
-        if !s.comic_root_dirs.contains(&trimmed) {
-            s.comic_root_dirs.push(trimmed);
-            added = true;
+    let check_dir = trimmed.clone();
+    spawn(async move {
+        let validation = blocking(move || {
+            let path = Path::new(&check_dir);
+            if !path.is_dir() {
+                return Err(None);
+            }
+            if let Err(err) = std::fs::read_dir(path) {
+                return Err(Some(err.to_string()));
+            }
+            Ok(())
+        })
+        .await;
+        match validation {
+            Ok(Ok(())) => {}
+            Ok(Err(None)) => {
+                notices().notify_bad(i18n::tf(loc, "NoticeDirInvalid", &[("path", &trimmed)]));
+                return;
+            }
+            Ok(Err(Some(err_s))) => {
+                notices().notify_bad(i18n::tf(
+                    loc,
+                    "NoticeDirUnreadable",
+                    &[("path", &trimmed), ("err", &err_s)],
+                ));
+                return;
+            }
+            Err(join_err) => {
+                let err_s = join_err.to_string();
+                notices().notify_bad(i18n::tf(
+                    loc,
+                    "NoticeDirUnreadable",
+                    &[("path", &trimmed), ("err", &err_s)],
+                ));
+                return;
+            }
+        }
+        let mut added = false;
+        update_settings_and_persist(|s| {
+            if !s.comic_root_dirs.contains(&trimmed) {
+                s.comic_root_dirs.push(trimmed);
+                added = true;
+            }
+        });
+        if added {
+            notices().notify_ok(i18n::t(loc, "NoticeDirAdded"));
+            scan_library();
         }
     });
-    if added {
-        notices().notify_ok(i18n::t(loc, "NoticeDirAdded"));
-        scan_library();
-    }
 }
 
 pub fn remove_root_dir(dir: &str) {

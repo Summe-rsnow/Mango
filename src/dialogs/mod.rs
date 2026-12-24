@@ -1,7 +1,7 @@
 //! Modal dialog overlays for Mango: About/Updates, Quick Edit, and Cover Picker.
 
 use nsh_base::theme;
-use nsh_core::file_dialog::{FileFilter, OpenDialog};
+use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 
 use crate::store;
@@ -185,15 +185,13 @@ pub fn cover_picker_dialog_overlay() -> impl IntoElement {
                             || false,
                             || {
                                 spawn(async move {
-                                    let dialog = OpenDialog::files().filter(FileFilter::new(
+                                    let dialog = file_dialog().filter(FileFilter::new(
                                         t("DialogImageFilter"),
                                         ["png", "jpg", "jpeg", "webp", "bmp", "gif"],
                                     ));
-                                    match pick_paths(dialog).await {
-                                        Ok(Some(paths)) => {
-                                            if let Some(first) = paths.into_iter().next() {
-                                                store::pick_cover(&first.to_string_lossy());
-                                            }
+                                    match dialog.open_file().await {
+                                        Ok(Some(first)) => {
+                                            store::pick_cover(&first.to_string_lossy());
                                         }
                                         Ok(None) => {}
                                         Err(err) => store::notices().notify_bad(err),

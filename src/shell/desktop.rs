@@ -10,7 +10,7 @@ use bento::shell::{
 };
 use bento::updater::UpdateStatus;
 use nsh_base::theme;
-use nsh_core::element::desktop::{MenuItem, WindowRef, quit, set_tray, tray};
+use nsh_core::element::desktop::{MenuItem, Tray, WindowRef, quit, set_tray, tray};
 use nsh_core::prelude::*;
 
 use crate::i18n;
@@ -34,48 +34,12 @@ pub(super) fn install_desktop_hooks(
         close_confirm_open.set(true);
     });
 
-    // System tray with show/hide toggle, quick navigation, autostart, and close behavior.
+    // System tray: rebuild menu dynamically on `on_menu_open`; only react to locale
+    // changes for live tooltip text so `CloseBehavior` updates never interrupt open menus.
     let win_tray = win.clone();
     effect(move || {
-        let behavior = store::close_behavior();
-        let loc = store::locale();
-
-        let win_click = win_tray.clone();
-        let win_toggle = win_tray.clone();
-        let win_lib = win_tray.clone();
-        let win_fav = win_tray.clone();
-        let win_about = win_tray.clone();
-
-        let tooltip = i18n::tf(loc, "TrayTooltip", &[("version", crate::APP_VERSION)]);
-
-        set_tray(
-            tray()
-                .icon(icons::tray_icon_src())
-                .tooltip(tooltip)
-                .on_click(move |_| toggle_window_visibility(&win_click))
-                .menu([
-                    MenuItem::new(i18n::t(loc, "TrayShowHide"))
-                        .on_select(move || toggle_window_visibility(&win_toggle)),
-                    MenuItem::new(i18n::t(loc, "TrayLibrary")).on_select(move || {
-                        restore_and_focus_window(&win_lib);
-                        store::navigate(Route::Library);
-                    }),
-                    MenuItem::new(i18n::t(loc, "TrayFavorites")).on_select(move || {
-                        restore_and_focus_window(&win_fav);
-                        store::navigate(Route::Favorites);
-                    }),
-                    MenuItem::new(i18n::t(loc, "TrayRescan")).on_select(store::scan_library),
-                    MenuItem::separator(),
-                    autostart_tray_item(),
-                    close_behavior_submenu(behavior, store::set_close_behavior),
-                    MenuItem::separator(),
-                    MenuItem::new(i18n::t(loc, "TrayAbout")).on_select(move || {
-                        restore_and_focus_window(&win_about);
-                        store::set_about_open(true);
-                    }),
-                    MenuItem::new(i18n::t(loc, "TrayQuit")).on_select(quit),
-                ]),
-        );
+        let _ = store::locale();
+        set_tray(build_mango_tray(win_tray.clone()));
     });
     cleanup(|| set_tray(None));
 
@@ -137,6 +101,50 @@ pub(super) fn install_desktop_hooks(
             _ => {}
         },
     );
+}
+
+fn build_mango_tray(win_tray: WindowRef) -> Tray {
+    let behavior = untracked(store::close_behavior);
+    let loc = untracked(store::locale);
+
+    let win_click = win_tray.clone();
+    let win_toggle = win_tray.clone();
+    let win_lib = win_tray.clone();
+    let win_fav = win_tray.clone();
+    let win_about = win_tray.clone();
+    let win_open = win_tray;
+
+    let tooltip = i18n::tf(loc, "TrayTooltip", &[("version", crate::APP_VERSION)]);
+
+    tray()
+        .icon(icons::tray_icon_src())
+        .tooltip(tooltip)
+        .on_click(move |_| toggle_window_visibility(&win_click))
+        .on_menu_open(move || {
+            set_tray(build_mango_tray(win_open.clone()));
+        })
+        .menu([
+            MenuItem::new(i18n::t(loc, "TrayShowHide"))
+                .on_select(move || toggle_window_visibility(&win_toggle)),
+            MenuItem::new(i18n::t(loc, "TrayLibrary")).on_select(move || {
+                restore_and_focus_window(&win_lib);
+                store::navigate(Route::Library);
+            }),
+            MenuItem::new(i18n::t(loc, "TrayFavorites")).on_select(move || {
+                restore_and_focus_window(&win_fav);
+                store::navigate(Route::Favorites);
+            }),
+            MenuItem::new(i18n::t(loc, "TrayRescan")).on_select(store::scan_library),
+            MenuItem::separator(),
+            autostart_tray_item(),
+            close_behavior_submenu(behavior, store::set_close_behavior),
+            MenuItem::separator(),
+            MenuItem::new(i18n::t(loc, "TrayAbout")).on_select(move || {
+                restore_and_focus_window(&win_about);
+                store::set_about_open(true);
+            }),
+            MenuItem::new(i18n::t(loc, "TrayQuit")).on_select(quit),
+        ])
 }
 
 fn title_bar() -> impl IntoElement {

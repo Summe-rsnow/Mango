@@ -30,7 +30,6 @@ pub fn detail_screen() -> impl IntoElement {
     let viewport_w = signal(if is_mobile { 390.0_f32 } else { 840.0_f32 });
     let compact =
         computed(move || ViewportClass::from_width(viewport_w.get(), is_mobile).is_compact());
-    let (pad_l, pad_r) = page_horizontal_padding();
 
     // `N` (260ms fade + <=8pt shift) runs ONLY when `X` shared-element is not active
     // and `is_reduced_motion()` is false.
@@ -78,6 +77,7 @@ pub fn detail_screen() -> impl IntoElement {
                 scroll()
                     .flex_1()
                     .w_full()
+                    .keyboard_dismiss_mode(KeyboardDismissMode::Interactive)
                     .on_scroll(move |e: &ScrollEvent| {
                         store::set_mobile_scroll_offset("detail", e.offset.y.0);
                     })
@@ -85,8 +85,8 @@ pub fn detail_screen() -> impl IntoElement {
                         view()
                             .w_full()
                             .pt(px(if is_mobile { 14.0 } else { 24.0 }))
-                            .pl(px(pad_l))
-                            .pr(px(pad_r))
+                            .pl(move || px(page_horizontal_padding().0))
+                            .pr(move || px(page_horizontal_padding().1))
                             .pb(move || px(bottom_scroll_clearance()))
                             .gap_5()
                             .child(hero_section(is_mobile, compact))
@@ -149,7 +149,6 @@ fn status_chips_row() -> impl IntoElement {
 
 fn detail_toolbar(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
     let is_fav = move || store::detail().is_some_and(|d| d.is_favorite);
-    let (pad_l, pad_r) = page_horizontal_padding();
 
     let back_btn = action_with_icon(
         ButtonKind::Ghost,
@@ -272,8 +271,8 @@ fn detail_toolbar(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
 
     view()
         .w_full()
-        .pl(px(pad_l))
-        .pr(px(pad_r))
+        .pl(move || px(page_horizontal_padding().0))
+        .pr(move || px(page_horizontal_padding().1))
         .pt(move || {
             if is_mobile {
                 px(effective_safe_insets().top + 4.0)

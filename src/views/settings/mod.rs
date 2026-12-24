@@ -10,7 +10,7 @@ use bento::shell::is_mobile_platform;
 use bento::ui::page_scroll_body_adaptive;
 use bento::updater::about_panel_with_tagline;
 use nsh_base::theme;
-use nsh_core::file_dialog::{FileFilter, OpenDialog};
+use nsh_core::file_dialog::FileFilter;
 use nsh_core::prelude::*;
 
 use crate::i18n;
@@ -116,13 +116,13 @@ fn library_directories_card(is_mobile: bool) -> impl IntoElement {
         || false,
         || {
             spawn(async move {
-                let dialog = OpenDialog::files().multiple(true).filter(FileFilter::new(
+                let dialog = file_dialog().filter(FileFilter::new(
                     t("DialogBookFilter"),
                     ["cbz", "zip", "epub", "txt"],
                 ));
-                match pick_paths(dialog).await {
-                    Ok(Some(paths)) => store::import_book_files(paths),
-                    Ok(None) => {}
+                match dialog.open_files().await {
+                    Ok(paths) if !paths.is_empty() => store::import_book_files(paths),
+                    Ok(_) => {}
                     Err(err) => store::notices().notify_bad(err),
                 }
             });
@@ -136,8 +136,8 @@ fn library_directories_card(is_mobile: bool) -> impl IntoElement {
         || false,
         || {
             spawn(async move {
-                match pick_paths(OpenDialog::folders()).await {
-                    Ok(Some(paths)) => store::import_picked_dirs(paths),
+                match file_dialog().open_folder().await {
+                    Ok(Some(path)) => store::import_picked_dirs(vec![path]),
                     Ok(None) => {}
                     Err(err) => {
                         let msg =
@@ -210,6 +210,7 @@ fn library_directories_card(is_mobile: bool) -> impl IntoElement {
                             move || SharedString::from(t("SettingsManualDirPlaceholder")),
                             move |v| manual_dir.set(v.to_owned()),
                         )
+                        .auto_correct(false)
                         .test_id("settings-manual-dir-input"),
                     ),
                 )

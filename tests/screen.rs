@@ -1612,6 +1612,22 @@ fn mobile_cols_filter_sheet_settings_about_and_detail_brief_collapse() -> Result
     // Mobile Settings shows Card Size (Small/Large), Motion Preference, Haptics toggle & About panel
     app.press("id:mobile-bottom-dock >> 设置")?;
     app.wait_for("动效偏好")?;
+    let search_bounds = app
+        .screen()
+        .layout("label:搜索")?
+        .expect("mobile top bar search button layout")
+        .bounds;
+    let reading_card_bounds = app
+        .screen()
+        .layout("id:settings-reading-card")?
+        .expect("settings reading card layout")
+        .bounds;
+    let gap_below_top_bar =
+        reading_card_bounds.origin.y.0 - (search_bounds.origin.y.0 + search_bounds.size.height.0);
+    assert!(
+        gap_below_top_bar >= 20.0,
+        "expected top bar pb(8) + border(1) + settings pt(12) clearance above card, got {gap_below_top_bar}"
+    );
     assert!(app.screen().shows("卡片大小"));
     assert!(app.screen().shows("触感震动反馈"));
     assert!(app.screen().shows("Summe-rsnow/Mango"));

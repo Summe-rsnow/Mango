@@ -6,7 +6,7 @@
 
 **轻量高性能原生本地漫画与小说阅读器**
 
-基于 **Rust + [NSH](https://github.com/longbridge/nsh) `0.11.0` + [Bento](https://github.com/Summe-rsnow/Bento) `v2.2.0` + [Mochi](https://github.com/Summe-rsnow/Mochi) `v2.2.0`** 构建，纯原生渲染，无 JavaScript 运行时开销。
+基于 **Rust + [NSH](https://github.com/longbridge/nsh) `0.11.0` + [Bento](https://github.com/Summe-rsnow/Bento) `v2.2.1` + [Mochi](https://github.com/Summe-rsnow/Mochi) `v2.2.1`** 构建，纯原生渲染，无 JavaScript 运行时开销。
 
 <p>
   <a href="https://github.com/Summe-rsnow/Mango/releases"><img src="https://img.shields.io/github/v/release/Summe-rsnow/Mango?style=flat-square&label=Release&color=10b981" alt="Latest Release" /></a>

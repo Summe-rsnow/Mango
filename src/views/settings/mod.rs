@@ -7,7 +7,7 @@ mod reader;
 use std::path::Path;
 
 use bento::shell::is_mobile_platform;
-use bento::ui::page_scroll_body_adaptive;
+use bento::ui::page_scroll_body_adaptive_padded;
 use bento::updater::about_panel_with_tagline;
 use nsh_base::theme;
 use nsh_core::file_dialog::FileFilter;
@@ -82,7 +82,7 @@ fn touch_wrap(is_mobile: bool, el: AnyElement) -> AnyElement {
 pub fn settings_screen() -> impl IntoElement {
     let is_mobile = is_mobile_platform();
 
-    page_scroll_body_adaptive(
+    page_scroll_body_adaptive_padded(
         view()
             .gap_5()
             .child(when(

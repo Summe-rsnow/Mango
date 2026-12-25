@@ -13,6 +13,7 @@ use super::responsive_setting_row;
 
 pub(super) fn reading_defaults_card(is_mobile: bool) -> impl IntoElement {
     card()
+        .test_id("settings-reading-card")
         .p_4()
         .gap_3()
         .child(section_title_with_icon(icons::SLIDERS, move || {

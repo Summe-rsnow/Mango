@@ -16,9 +16,10 @@ use nsh_core::prelude::*;
 use crate::i18n;
 use crate::store;
 use crate::ui::{
-    BorderRole, ButtonKind, IconKind, RadiusTier, SurfaceRole, TextRole, action, action_busy,
-    action_with_icon, border_color, card, icon_action_with_tip, icons, radius_tier,
-    section_title_with_icon, setting_row, surface_color, t, text_color_role, text_field_reactive,
+    BorderRole, ButtonKind, IconKind, RadiusTier, SurfaceRole, TextRole, action, action_with_icon,
+    border_color, card, icon_action_with_tip, icons, radius_tier, section_title_with_icon,
+    setting_row, surface_color, t, text_color_role, text_field_reactive, touch_action_button,
+    touch_action_with_icon,
 };
 
 use appearance::appearance_language_card;
@@ -108,59 +109,91 @@ pub fn settings_screen() -> impl IntoElement {
 
 fn library_directories_card(is_mobile: bool) -> impl IntoElement {
     let manual_dir = signal(String::new());
+    let manual_open = signal(false);
 
-    let import_btn = action_with_icon(
-        ButtonKind::Secondary,
-        icons::UPLOAD,
-        move || SharedString::from(t("SettingsImportFiles")),
-        || false,
-        || {
-            spawn(async move {
-                let dialog = file_dialog().filter(FileFilter::new(
-                    t("DialogBookFilter"),
-                    ["cbz", "zip", "epub", "txt"],
-                ));
-                match dialog.open_files().await {
-                    Ok(paths) if !paths.is_empty() => store::import_book_files(paths),
-                    Ok(_) => {}
-                    Err(err) => store::notices().notify_bad(err),
+    let open_import = || {
+        spawn(async move {
+            let dialog = file_dialog().filter(FileFilter::new(
+                t("DialogBookFilter"),
+                ["cbz", "zip", "epub", "txt"],
+            ));
+            match dialog.open_files().await {
+                Ok(paths) if !paths.is_empty() => store::import_book_files(paths),
+                Ok(_) => {}
+                Err(err) => store::notices().notify_bad(err),
+            }
+        });
+    };
+
+    let open_add_dir = || {
+        spawn(async move {
+            match file_dialog().open_folder().await {
+                Ok(Some(path)) => store::import_picked_dirs(vec![path]),
+                Ok(None) => {}
+                Err(err) => {
+                    let msg = i18n::tf(store::locale(), "NoticeDirPickFailed", &[("err", &err)]);
+                    store::notices().notify_bad(msg);
                 }
-            });
-        },
-    );
+            }
+        });
+    };
 
-    let add_dir_btn = action_with_icon(
-        ButtonKind::Secondary,
-        icons::PLUS,
-        move || SharedString::from(t("SettingsAddDir")),
-        || false,
-        || {
-            spawn(async move {
-                match file_dialog().open_folder().await {
-                    Ok(Some(path)) => store::import_picked_dirs(vec![path]),
-                    Ok(None) => {}
-                    Err(err) => {
-                        let msg =
-                            i18n::tf(store::locale(), "NoticeDirPickFailed", &[("err", &err)]);
-                        store::notices().notify_bad(msg);
-                    }
-                }
-            });
-        },
-    );
+    let import_btn = if is_mobile {
+        touch_action_with_icon(
+            ButtonKind::Secondary,
+            icons::UPLOAD,
+            move || SharedString::from(t("SettingsImportFiles")),
+            open_import,
+        )
+        .into_element()
+    } else {
+        action_with_icon(
+            ButtonKind::Secondary,
+            icons::UPLOAD,
+            move || SharedString::from(t("SettingsImportFiles")),
+            || false,
+            open_import,
+        )
+        .into_element()
+    };
 
-    let scan_btn = action_busy(
-        ButtonKind::Primary,
-        move || {
-            SharedString::from(if store::is_scanning() {
-                t("LibraryStatusScanning")
-            } else {
-                t("LibraryRefresh")
-            })
-        },
-        store::is_scanning,
-        store::scan_library,
-    );
+    let add_dir_btn = if is_mobile {
+        touch_action_with_icon(
+            ButtonKind::Primary,
+            icons::PLUS,
+            move || SharedString::from(t("SettingsAddDir")),
+            open_add_dir,
+        )
+        .into_element()
+    } else {
+        action_with_icon(
+            ButtonKind::Primary,
+            icons::PLUS,
+            move || SharedString::from(t("SettingsAddDir")),
+            || false,
+            open_add_dir,
+        )
+        .into_element()
+    };
+
+    let manual_toggle_btn = if is_mobile {
+        touch_action_with_icon(
+            ButtonKind::Ghost,
+            icons::EDIT,
+            move || SharedString::from(t("SettingsManualDirToggle")),
+            move || manual_open.update(|v| *v = !*v),
+        )
+        .into_element()
+    } else {
+        action_with_icon(
+            ButtonKind::Ghost,
+            icons::EDIT,
+            move || SharedString::from(t("SettingsManualDirToggle")),
+            || false,
+            move || manual_open.update(|v| *v = !*v),
+        )
+        .into_element()
+    };
 
     card()
         .p_4()
@@ -192,45 +225,63 @@ fn library_directories_card(is_mobile: bool) -> impl IntoElement {
                         .flex_wrap()
                         .items_center()
                         .gap_2()
-                        .child(touch_wrap(is_mobile, import_btn.into_element()))
-                        .child(touch_wrap(is_mobile, add_dir_btn.into_element()))
-                        .child(touch_wrap(is_mobile, scan_btn.into_element())),
+                        .child(import_btn)
+                        .child(add_dir_btn),
                 ),
         )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    view().flex_1().min_w(px(0.0)).child(
-                        text_field_reactive(
-                            move || manual_dir.get(),
-                            move || t("SettingsManualDirPlaceholder").to_owned(),
-                            move || SharedString::from(t("SettingsManualDirPlaceholder")),
-                            move |v| manual_dir.set(v.to_owned()),
-                        )
-                        .auto_correct(false)
-                        .test_id("settings-manual-dir-input"),
-                    ),
-                )
-                .child(touch_wrap(
-                    is_mobile,
-                    action(
-                        ButtonKind::Secondary,
-                        move || SharedString::from(t("SettingsManualDirAdd")),
-                        move || {
-                            let raw = manual_dir.get_untracked();
-                            let trimmed = raw.trim();
-                            if !trimmed.is_empty() {
-                                store::add_root_dir(trimmed.to_owned());
-                                manual_dir.set(String::new());
-                            }
-                        },
+        .child(view().flex_row().items_center().child(manual_toggle_btn))
+        .child(when(
+            move || manual_open.get(),
+            move || {
+                view()
+                    .flex_row()
+                    .items_center()
+                    .gap_2()
+                    .child(
+                        view().flex_1().min_w(px(0.0)).child(
+                            text_field_reactive(
+                                move || manual_dir.get(),
+                                move || t("SettingsManualDirPlaceholder").to_owned(),
+                                move || SharedString::from(t("SettingsManualDirPlaceholder")),
+                                move |v| manual_dir.set(v.to_owned()),
+                            )
+                            .auto_correct(false)
+                            .test_id("settings-manual-dir-input"),
+                        ),
                     )
-                    .into_element(),
-                )),
-        )
+                    .child(if is_mobile {
+                        touch_action_button(
+                            ButtonKind::Secondary,
+                            move || SharedString::from(t("SettingsManualDirAdd")),
+                            move || {
+                                let raw = manual_dir.get_untracked();
+                                let trimmed = raw.trim();
+                                if !trimmed.is_empty() {
+                                    store::add_root_dir(trimmed.to_owned());
+                                    manual_dir.set(String::new());
+                                    manual_open.set(false);
+                                }
+                            },
+                        )
+                        .into_element()
+                    } else {
+                        action(
+                            ButtonKind::Secondary,
+                            move || SharedString::from(t("SettingsManualDirAdd")),
+                            move || {
+                                let raw = manual_dir.get_untracked();
+                                let trimmed = raw.trim();
+                                if !trimmed.is_empty() {
+                                    store::add_root_dir(trimmed.to_owned());
+                                    manual_dir.set(String::new());
+                                    manual_open.set(false);
+                                }
+                            },
+                        )
+                        .into_element()
+                    })
+            },
+        ))
         .child(
             when(
                 || store::settings().comic_root_dirs.is_empty(),
@@ -320,7 +371,7 @@ fn library_directories_card(is_mobile: bool) -> impl IntoElement {
                                             || false,
                                             move || {
                                                 let dir = dir_sig.get_untracked();
-                                                store::remove_root_dir(&dir);
+                                                store::request_remove_root_dir(dir);
                                             },
                                         )
                                         .into_element(),

@@ -54,8 +54,9 @@ pub use library::{
     toggle_select_mode, toggle_selected, toggle_sort, total_series_count,
 };
 pub use mobile::{
-    active_action_sheet, close_action_sheet, handle_mobile_back, mobile_bottom_bar_visible,
-    open_action_sheet, set_mobile_bottom_bar_visible, set_mobile_scroll_offset,
+    active_action_sheet, close_action_sheet, detail_menu_sheet_open, filter_sheet_open,
+    handle_mobile_back, mobile_bottom_bar_visible, open_action_sheet, set_detail_menu_sheet_open,
+    set_filter_sheet_open, set_mobile_bottom_bar_visible, set_mobile_scroll_offset,
 };
 pub use novel::{
     novel_blocks, novel_char_offset, novel_error, novel_next_chapter, novel_prev_chapter,
@@ -82,9 +83,10 @@ pub use reader::{
     toggle_reader_hud, toggle_reader_quick_settings,
 };
 pub use settings::{
-    about_open, accent_color, add_root_dir, card_size, check_for_updates, close_behavior,
-    close_behavior_untracked, haptics_enabled, locale, manga_scroll_gap, motion_preference,
-    reader_orientation_lock, reader_show_status_bar, remove_root_dir, set_about_open,
+    about_open, accent_color, add_root_dir, cancel_remove_root_dir, card_size, check_for_updates,
+    close_behavior, close_behavior_untracked, confirm_remove_dir_target, confirm_remove_root_dir,
+    haptics_enabled, locale, manga_scroll_gap, motion_preference, reader_orientation_lock,
+    reader_show_status_bar, remove_root_dir, request_remove_root_dir, set_about_open,
     set_accent_color, set_auto_read_single, set_card_size, set_close_behavior, set_fit_mode,
     set_haptics_enabled, set_locale, set_manga_scroll_gap, set_motion_preference, set_page_layout,
     set_reader_orientation_lock, set_reader_show_status_bar, set_reading_mode, set_rtl,
@@ -283,6 +285,7 @@ pub fn active_tab_route() -> Route {
 pub fn go_back_from_detail() {
     set_mobile_bottom_bar_visible(true);
     close_action_sheet();
+    detail_menu_sheet_open_sig().set(DetailMenuSheetOpenState(false));
     let prev = last_collection_sig().get_untracked().0;
     let target_is_favorites = matches!(prev, Route::Favorites);
     detail::plan_back_from_detail_transition(target_is_favorites);
@@ -313,6 +316,18 @@ pub fn go_back_from_reader() {
 
 /// Dismisses the topmost modal or reader popover (for Escape key).
 pub fn dismiss_top_overlay() -> bool {
+    if confirm_remove_dir_sig().get_untracked().0.is_some() {
+        confirm_remove_dir_sig().set(ConfirmRemoveDirState(None));
+        return true;
+    }
+    if filter_sheet_open_sig().get_untracked().0 {
+        filter_sheet_open_sig().set(FilterSheetOpenState(false));
+        return true;
+    }
+    if detail_menu_sheet_open_sig().get_untracked().0 {
+        detail_menu_sheet_open_sig().set(DetailMenuSheetOpenState(false));
+        return true;
+    }
     if cover_picker_open_sig().get_untracked().0 {
         close_cover_picker();
         return true;

@@ -11,7 +11,7 @@ use crate::ui::{
     BorderRole, ButtonKind, MotionToken, RadiusTier, SurfaceRole, TextRole, action_sm,
     action_with_icon, border_color, cover_edit_scrim_button, cover_image, icons, radius_tier,
     shared_element_transition, status_badge_reactive, surface_color, t, text_color_role,
-    trigger_layout_animation,
+    touch_action_with_icon, trigger_layout_animation,
 };
 
 fn cover_card(is_mobile: bool, compact: bool) -> impl IntoElement {
@@ -61,22 +61,29 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
                 .min_w(px(0.0))
                 .flex_row()
                 .items_center()
-                .flex_wrap()
                 .gap_2()
                 .child(
                     text(move || store::detail().map(|d| d.name).unwrap_or_default())
                         .role(AccessibilityRole::Header)
                         .min_w(px(0.0))
                         .flex_1()
+                        .overflow_hidden()
+                        .number_of_lines(1)
+                        .truncate()
                         .text_xl()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_color(move || theme().foreground),
                 )
-                .child(status_badge_reactive(|| {
-                    store::detail()
-                        .map(|d| d.status)
-                        .unwrap_or(ReadingStatus::None)
-                })),
+                .child(when(
+                    || store::detail().is_some_and(|d| d.status != ReadingStatus::None),
+                    || {
+                        status_badge_reactive(|| {
+                            store::detail()
+                                .map(|d| d.status)
+                                .unwrap_or(ReadingStatus::None)
+                        })
+                    },
+                )),
         )
         .child(
             view()
@@ -84,28 +91,43 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
                 .flex_wrap()
                 .gap_x_5()
                 .gap_y_1p5()
-                .child(meta_chip(
-                    move || SharedString::from(t("EditAuthorLabel")),
+                .child(when(
                     || {
                         store::detail()
                             .and_then(|d| d.author)
-                            .unwrap_or_else(|| "—".to_owned())
+                            .is_some_and(|s| !s.trim().is_empty())
+                    },
+                    || {
+                        meta_chip(
+                            move || SharedString::from(t("EditAuthorLabel")),
+                            || store::detail().and_then(|d| d.author).unwrap_or_default(),
+                        )
                     },
                 ))
-                .child(meta_chip(
-                    move || SharedString::from(t("EditLanguageLabel")),
+                .child(when(
                     || {
                         store::detail()
                             .and_then(|d| d.language)
-                            .unwrap_or_else(|| "—".to_owned())
+                            .is_some_and(|s| !s.trim().is_empty())
+                    },
+                    || {
+                        meta_chip(
+                            move || SharedString::from(t("EditLanguageLabel")),
+                            || store::detail().and_then(|d| d.language).unwrap_or_default(),
+                        )
                     },
                 ))
-                .child(meta_chip(
-                    move || SharedString::from(t("EditTypeLabel")),
+                .child(when(
                     || {
                         store::detail()
                             .and_then(|d| d.r#type)
-                            .unwrap_or_else(|| "—".to_owned())
+                            .is_some_and(|s| !s.trim().is_empty())
+                    },
+                    || {
+                        meta_chip(
+                            move || SharedString::from(t("EditTypeLabel")),
+                            || store::detail().and_then(|d| d.r#type).unwrap_or_default(),
+                        )
                     },
                 ))
                 .child(meta_chip(
@@ -201,38 +223,50 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
             },
         ))
         .child(when(
-            || store::detail_progress().is_some(),
+            || {
+                store::detail_progress().is_some()
+                    || store::detail().is_some_and(|d| !d.chapters.is_empty())
+            },
             move || {
-                let cta = action_with_icon(
-                    ButtonKind::Primary,
-                    icons::PLAY,
-                    || {
-                        let Some(prog) = store::detail_progress() else {
-                            return SharedString::from(t("ContinueReading"));
-                        };
-                        let (is_novel, ch_info) = store::detail().map_or((false, None), |d| {
-                            let novel = d.media_kind == MediaKind::Novel;
-                            let ch = d.chapters.into_iter().find(|c| c.path == prog.chapter_path);
-                            (novel, ch)
-                        });
-                        if is_novel {
-                            let label = match ch_info {
-                                Some(ch) => match i18n::novel_progress(
-                                    prog.page_index as usize,
-                                    ch.image_count as usize,
-                                ) {
-                                    Some(pct) => {
-                                        format!("{}: {} · {pct}", t("ContinueReading"), ch.name)
-                                    }
-                                    None => {
-                                        format!("{}: {}", t("ContinueReading"), ch.name)
-                                    }
-                                },
-                                None => t("ContinueReading").to_owned(),
-                            };
-                            return SharedString::from(label);
+                let has_progress = move || store::detail_progress().is_some();
+                let open_cta = || {
+                    if let Some(prog) = untracked(store::detail_progress) {
+                        store::open_reader(prog.series_path, prog.chapter_path);
+                    } else if let Some(d) = untracked(store::detail)
+                        && let Some(first) = d.chapters.first()
+                    {
+                        store::open_reader(d.path, first.path.clone());
+                    }
+                };
+                let cta_label = move || {
+                    SharedString::from(if has_progress() {
+                        t("ContinueReading")
+                    } else {
+                        t("StartReading")
+                    })
+                };
+                let progress_subtitle = move || -> String {
+                    let Some(prog) = store::detail_progress() else {
+                        return String::new();
+                    };
+                    let (is_novel, ch_info) = store::detail().map_or((false, None), |d| {
+                        let novel = d.media_kind == MediaKind::Novel;
+                        let ch = d.chapters.into_iter().find(|c| c.path == prog.chapter_path);
+                        (novel, ch)
+                    });
+                    if is_novel {
+                        match ch_info {
+                            Some(ch) => match i18n::novel_progress(
+                                prog.page_index as usize,
+                                ch.image_count as usize,
+                            ) {
+                                Some(pct) => format!("{} · {pct}", ch.name),
+                                None => ch.name,
+                            },
+                            None => String::new(),
                         }
-                        let page_str = match ch_info {
+                    } else {
+                        match ch_info {
                             Some(ch) => format!(
                                 "{} · {}",
                                 ch.name,
@@ -247,22 +281,46 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
                                 prog.page_index as usize + 1,
                                 prog.page_index as usize + 1,
                             ),
-                        };
-                        SharedString::from(format!("{}: {page_str}", t("ContinueReading")))
-                    },
-                    || false,
-                    || {
-                        if let Some(prog) = untracked(store::detail_progress) {
-                            store::open_reader(prog.series_path, prog.chapter_path);
                         }
-                    },
-                );
+                    }
+                };
+
+                let cta_btn = if is_mobile {
+                    touch_action_with_icon(ButtonKind::Primary, icons::PLAY, cta_label, open_cta)
+                        .into_element()
+                } else {
+                    action_with_icon(
+                        ButtonKind::Primary,
+                        icons::PLAY,
+                        cta_label,
+                        || false,
+                        open_cta,
+                    )
+                    .into_element()
+                };
+
                 view()
                     .pt_1()
+                    .w_full()
+                    .min_w(px(0.0))
                     .flex_row()
-                    .min_h(px(if is_mobile { 44.0 } else { 32.0 }))
                     .items_center()
-                    .child(cta)
+                    .gap_3()
+                    .child(view().flex_shrink_0().child(cta_btn))
+                    .child(when(
+                        move || !progress_subtitle().is_empty(),
+                        move || {
+                            text(progress_subtitle)
+                                .flex_1()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .number_of_lines(1)
+                                .truncate()
+                                .text_xs()
+                                .tabular_nums()
+                                .text_color(move || text_color_role(TextRole::Secondary))
+                        },
+                    ))
             },
         ))
 }

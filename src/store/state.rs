@@ -211,6 +211,15 @@ impl PartialEq for MobileActionSheetPayload {
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct MobileActionSheetState(pub(super) Option<MobileActionSheetPayload>);
 
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct FilterSheetOpenState(pub(super) bool);
+
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct DetailMenuSheetOpenState(pub(super) bool);
+
+#[derive(Default, Clone, PartialEq)]
+pub(super) struct ConfirmRemoveDirState(pub(super) Option<String>);
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum DetailTransitionKind {
     #[default]
@@ -430,6 +439,15 @@ pub(super) fn mobile_bottom_bar_visible_sig() -> Signal<MobileBottomBarVisibleSt
 }
 pub(super) fn mobile_action_sheet_sig() -> Signal<MobileActionSheetState> {
     global::<MobileActionSheetState>()
+}
+pub(super) fn filter_sheet_open_sig() -> Signal<FilterSheetOpenState> {
+    global::<FilterSheetOpenState>()
+}
+pub(super) fn detail_menu_sheet_open_sig() -> Signal<DetailMenuSheetOpenState> {
+    global::<DetailMenuSheetOpenState>()
+}
+pub(super) fn confirm_remove_dir_sig() -> Signal<ConfirmRemoveDirState> {
+    global::<ConfirmRemoveDirState>()
 }
 pub(super) fn failed_images_ver_sig() -> Signal<FailedImagesVersionState> {
     global::<FailedImagesVersionState>()

@@ -33,6 +33,9 @@ pub fn screen() -> impl IntoElement {
 
     let any_modal_open = move || {
         close_confirm_open.get()
+            || store::confirm_remove_dir_target().is_some()
+            || store::filter_sheet_open()
+            || store::detail_menu_sheet_open()
             || store::about_open()
             || store::quick_edit_open()
             || store::cover_picker_open()
@@ -184,6 +187,7 @@ pub fn screen() -> impl IntoElement {
         .child(dialogs::about_dialog_overlay())
         .child(dialogs::quick_edit_dialog_overlay())
         .child(dialogs::cover_picker_dialog_overlay())
+        .child(dialogs::confirm_remove_dir_dialog_overlay())
         .child(when(
             move || !is_mobile && close_confirm_open.get(),
             move || {

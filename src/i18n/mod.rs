@@ -60,6 +60,10 @@ pub fn novel_chapters_count(locale: Locale, count: usize) -> String {
     tf(locale, "NovelChaptersCount", &[("count", &n)])
 }
 
+pub fn confirm_remove_dir_desc(locale: Locale, path: &str) -> String {
+    tf(locale, "ConfirmRemoveDirDesc", &[("name", path)])
+}
+
 pub fn novel_char_count(locale: Locale, count: u32) -> String {
     if count == 0 {
         return t(locale, "NovelIllustration").to_owned();
@@ -158,7 +162,7 @@ mod tests {
             "Saved to C:/a.png"
         );
         assert_eq!(novel_chapters_count(Locale::ZhCn, 52), "52 章");
-        assert_eq!(novel_chapters_count(Locale::EnUs, 52), "52 ch");
+        assert_eq!(novel_chapters_count(Locale::EnUs, 52), "52 chap");
         assert_eq!(novel_char_count(Locale::ZhCn, 0), "插图");
         assert_eq!(novel_char_count(Locale::ZhCn, 850), "850 字");
         assert_eq!(novel_char_count(Locale::ZhCn, 3200), "3.2 千字");

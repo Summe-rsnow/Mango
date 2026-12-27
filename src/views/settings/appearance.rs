@@ -25,7 +25,7 @@ pub(super) fn appearance_language_card(is_mobile: bool) -> impl IntoElement {
         .p_4()
         .gap_3()
         .child(section_title_with_icon(icons::SUN, move || {
-            SharedString::from(t("SettingsTheme"))
+            SharedString::from(t("SettingsAppearance"))
         }))
         .child(responsive_setting_row(
             is_mobile,
@@ -114,14 +114,18 @@ pub(super) fn appearance_language_card(is_mobile: bool) -> impl IntoElement {
             move || SharedString::from(t("SettingsMotionPrefDesc")),
             motion_preference_picker(store::motion_preference, store::set_motion_preference),
         ))
-        .child(divider())
-        .child(setting_row(
-            move || SharedString::from(t("SettingsHaptics")),
-            move || SharedString::from(t("SettingsHapticsDesc")),
-            toggle_switch_reactive(
-                store::haptics_enabled,
-                move || SharedString::from(t("SettingsHaptics")),
-                store::set_haptics_enabled,
-            ),
+        .child(when(
+            move || is_mobile,
+            || {
+                view().gap_3().child(divider()).child(setting_row(
+                    move || SharedString::from(t("SettingsHaptics")),
+                    move || SharedString::from(t("SettingsHapticsDesc")),
+                    toggle_switch_reactive(
+                        store::haptics_enabled,
+                        move || SharedString::from(t("SettingsHaptics")),
+                        store::set_haptics_enabled,
+                    ),
+                ))
+            },
         ))
 }

@@ -157,7 +157,7 @@ pub fn add_root_dir(dir: String) {
     }
     let loc = locale_sig().get_untracked().0;
     let check_dir = trimmed.clone();
-    spawn(async move {
+    spawn_root(async move {
         let validation = blocking(move || {
             let path = Path::new(&check_dir);
             if !path.is_dir() {
@@ -205,6 +205,26 @@ pub fn add_root_dir(dir: String) {
             scan_library();
         }
     });
+}
+
+pub fn confirm_remove_dir_target() -> Option<String> {
+    confirm_remove_dir_sig().get().0
+}
+
+pub fn request_remove_root_dir(dir: String) {
+    confirm_remove_dir_sig().set(ConfirmRemoveDirState(Some(dir)));
+}
+
+pub fn cancel_remove_root_dir() {
+    confirm_remove_dir_sig().set(ConfirmRemoveDirState(None));
+}
+
+pub fn confirm_remove_root_dir() {
+    let target = confirm_remove_dir_sig().get_untracked().0;
+    confirm_remove_dir_sig().set(ConfirmRemoveDirState(None));
+    if let Some(dir) = target {
+        remove_root_dir(&dir);
+    }
 }
 
 pub fn remove_root_dir(dir: &str) {

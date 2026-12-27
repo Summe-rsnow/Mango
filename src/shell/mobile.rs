@@ -131,7 +131,10 @@ fn mobile_bottom_bar() -> impl IntoElement {
 
 pub(super) fn compact_shell(mobile_search_open: Signal<bool>) -> impl IntoElement {
     let show_top_bar = move || !matches!(store::route(), Route::Detail(_));
-    let show_bottom_bar = move || !matches!(store::route(), Route::Detail(_));
+    let show_bottom_bar = move || {
+        !matches!(store::route(), Route::Detail(_))
+            && !(matches!(store::route(), Route::Library) && store::select_mode())
+    };
 
     view()
         .flex_1()

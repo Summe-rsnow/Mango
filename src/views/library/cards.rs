@@ -13,10 +13,10 @@ use crate::i18n;
 use crate::store;
 use crate::ui::{
     BorderRole, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, border_color, color,
-    concentric_radius, control_color, cover_image, effective_duration_for, icons, radius_tier,
-    series_card_button, series_card_touch_action_button, shared_element_transition,
-    status_badge_reactive, styled_context_menu, styled_menu_item, styled_menu_item_checked,
-    styled_menu_separator, surface_color, t, text_color_role,
+    concentric_radius, control_color, cover_image, effective_duration_for, icons,
+    media_kind_corner_badge, radius_tier, series_card_button, series_card_touch_action_button,
+    shared_element_transition, status_badge_reactive, styled_context_menu, styled_menu_item,
+    styled_menu_item_checked, styled_menu_separator, surface_color, t, text_color_role,
 };
 
 pub(super) fn cover_box(path: impl Fn() -> Option<String> + Copy + 'static) -> impl IntoElement {
@@ -109,11 +109,7 @@ pub(super) fn series_virtual_grid(
     let metrics = LayoutMetrics::current();
     let gap = metrics.grid_gap;
     let show_touch_action = is_mobile || is_compact;
-    let est_h = if show_touch_action {
-        (card_w.get_untracked() * 1.32).round() + 64.0
-    } else {
-        284.0
-    };
+    let est_h = (card_w.get_untracked() * 1.32).round() + 64.0;
     let scope = store::collection_scope_name(is_favorites);
 
     list(
@@ -155,15 +151,11 @@ pub(super) fn series_virtual_grid(
             };
             let cover_radius = move || px(concentric_radius(theme().radius.0 * 1.5, 1.0).max(4.0));
 
+            let is_novel =
+                move || item.with(|s| s.as_ref().is_some_and(|x| x.media_kind == MediaKind::Novel));
             let cover_area = view()
                 .w_full()
-                .h(move || {
-                    if show_touch_action {
-                        px((card_w.get() * 1.32).round())
-                    } else {
-                        px(216.0)
-                    }
-                })
+                .h(move || px((card_w.get() * 1.32).round()))
                 .relative()
                 .child(
                     view()
@@ -274,8 +266,9 @@ pub(super) fn series_virtual_grid(
                             color("star-active")
                         }))
                 }))
+                .child(media_kind_corner_badge(is_novel))
                 .child(when(
-                    move || show_touch_action,
+                    move || show_touch_action && !(!is_favorites && store::select_mode()),
                     move || {
                         series_card_touch_action_button(
                             move || Some(SharedString::from(t("ActionMore"))),
@@ -310,7 +303,9 @@ pub(super) fn series_virtual_grid(
                 text(move || item.with(|s| s.as_ref().map(|x| x.name.clone()).unwrap_or_default()))
                     .w_full()
                     .min_w(px(0.0))
+                    .overflow_hidden()
                     .number_of_lines(1)
+                    .truncate()
                     .text_sm()
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(move || {
@@ -330,7 +325,10 @@ pub(super) fn series_virtual_grid(
                     .justify_between()
                     .gap_1p5()
                     .child(when(
-                        move || status_fn() != ReadingStatus::None,
+                        move || {
+                            let st = status_fn();
+                            st != ReadingStatus::None && st != ReadingStatus::Completed
+                        },
                         move || status_badge_reactive(status_fn),
                     ))
                     .child(
@@ -357,13 +355,7 @@ pub(super) fn series_virtual_grid(
             let card_body = view()
                 .w_full()
                 .overflow_hidden()
-                .h(move || {
-                    if show_touch_action {
-                        px((card_w.get() * 1.32).round() + 64.0)
-                    } else {
-                        px(284.0)
-                    }
-                })
+                .h(move || px((card_w.get() * 1.32).round() + 64.0))
                 .rounded(move || radius_tier(RadiusTier::Lg))
                 .border_1()
                 .border_color(move || {

@@ -114,7 +114,7 @@ fn novel_chapters_list(
                     .gap_2p5()
                     .child(
                         text(move || format!("{:02}", at.index() + 1))
-                            .w(px(28.0))
+                            .min_w(px(28.0))
                             .flex_shrink_0()
                             .text_xs()
                             .tabular_nums()
@@ -192,7 +192,14 @@ fn comic_chapters_grid(chapters: Memo<Vec<ChapterSummary>>, cols: usize) -> impl
         move || chapters.with(Vec::len),
         move |at| {
             let ch = computed(move || chapters.with(|c| c.get(at.index()).cloned()));
+            let is_current = move || {
+                let Some(prog) = store::detail_progress() else {
+                    return false;
+                };
+                ch.with(|c| c.as_ref().is_some_and(|x| x.path == prog.chapter_path))
+            };
             comic_chapter_card(
+                is_current,
                 move || {
                     Some(SharedString::from(ch.with(|c| {
                         c.as_ref().map(|x| x.name.clone()).unwrap_or_default()
@@ -217,6 +224,9 @@ fn comic_chapters_grid(chapters: Memo<Vec<ChapterSummary>>, cols: usize) -> impl
             .child(
                 view()
                     .flex_1()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
                     .px_2()
                     .py_1p5()
                     .justify_between()
@@ -225,10 +235,19 @@ fn comic_chapters_grid(chapters: Memo<Vec<ChapterSummary>>, cols: usize) -> impl
                             ch.with(|c| c.as_ref().map(|x| x.name.clone()).unwrap_or_default())
                         })
                         .w_full()
+                        .min_w(px(0.0))
+                        .overflow_hidden()
                         .number_of_lines(1)
+                        .truncate()
                         .text_xs()
                         .font_weight(FontWeight::MEDIUM)
-                        .text_color(move || text_color_role(TextRole::Primary)),
+                        .text_color(move || {
+                            if is_current() {
+                                theme().accent_foreground
+                            } else {
+                                text_color_role(TextRole::Primary)
+                            }
+                        }),
                     )
                     .child(
                         text(move || {

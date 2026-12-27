@@ -11,7 +11,9 @@ use nsh_core::prelude::*;
 
 use super::library::{exit_select_mode, select_mode};
 use super::state::{
+    ConfirmRemoveDirState, DetailMenuSheetOpenState, FilterSheetOpenState,
     MobileActionSheetPayload, MobileActionSheetState, MobileBottomBarVisibleState, Route,
+    confirm_remove_dir_sig, detail_menu_sheet_open_sig, filter_sheet_open_sig,
     mobile_action_sheet_sig, mobile_bottom_bar_visible_sig, route_sig,
 };
 use super::{dismiss_top_overlay, go_back_from_detail, go_back_from_reader, navigate};
@@ -77,13 +79,41 @@ pub fn close_action_sheet() -> bool {
     }
 }
 
+pub fn filter_sheet_open() -> bool {
+    filter_sheet_open_sig().get().0
+}
+
+pub fn set_filter_sheet_open(open: bool) {
+    filter_sheet_open_sig().set(FilterSheetOpenState(open));
+}
+
+pub fn detail_menu_sheet_open() -> bool {
+    detail_menu_sheet_open_sig().get().0
+}
+
+pub fn set_detail_menu_sheet_open(open: bool) {
+    detail_menu_sheet_open_sig().set(DetailMenuSheetOpenState(open));
+}
+
 /// Handles Android hardware/gesture back press following Mango's navigation stack:
-/// `active_action_sheet -> overlays -> select mode -> reader -> detail -> Library`.
+/// `confirm_remove_dir -> active_action_sheet -> filter_sheet -> detail_menu_sheet -> overlays -> select mode -> reader -> detail -> Library`.
 ///
 /// Returns `true` if handled inside Mango, or `false` when already on the root
 /// [`Route::Library`] screen so the OS can exit/minimize the app.
 pub fn handle_mobile_back() -> bool {
+    if confirm_remove_dir_sig().get_untracked().0.is_some() {
+        confirm_remove_dir_sig().set(ConfirmRemoveDirState(None));
+        return true;
+    }
     if close_action_sheet() {
+        return true;
+    }
+    if filter_sheet_open_sig().get_untracked().0 {
+        filter_sheet_open_sig().set(FilterSheetOpenState(false));
+        return true;
+    }
+    if detail_menu_sheet_open_sig().get_untracked().0 {
+        detail_menu_sheet_open_sig().set(DetailMenuSheetOpenState(false));
         return true;
     }
     if dismiss_top_overlay() {

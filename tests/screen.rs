@@ -598,12 +598,14 @@ fn library_scan_search_filter_favorite_batch_and_detail_persistence() -> Result<
     assert!(app.screen().shows("Beta Archive"));
     app.press("全部")?;
 
-    // Navigate to Series Detail for Alpha Manga, edit metadata & tags, and save
+    // Navigate to Series Detail for Alpha Manga, open overflow menu -> edit metadata & tags, and save
     app.press("label:Alpha Manga")?;
-    app.wait_for("编辑")?;
+    app.wait_for("label:更多操作")?;
     assert!(app.screen().shows("Ch 01"));
     assert!(app.screen().shows("Ch 02"));
 
+    app.press("label:更多操作")?;
+    app.wait_for("编辑")?;
     app.press("编辑")?;
     app.wait_for("保存")?;
     app.clear("label:名称")?;
@@ -702,10 +704,11 @@ fn reader_modes_rtl_navigation_progress_save_and_continue_reading_banner() -> Re
     app.press_key("escape")?;
     app.wait_for_gone("单页", Duration::from_secs(2))?;
     app.press("label:返回")?;
-    app.wait_for("继续阅读: Vol 01 · 第 3 / 4 页")?;
+    app.wait_for("继续阅读")?;
+    assert!(app.screen().shows("Vol 01 · 第 3 / 4 页"));
 
     app.press("返回")?;
-    app.wait_for("继续阅读 · Beta Archive")?;
+    app.wait_for("Beta Archive")?;
     assert!(app.screen().shows("Vol 01 · 第 3 / 4 页"));
 
     // Clicking Continue Reading in Library resumes Reader at saved progress (page 3 / 4)
@@ -727,10 +730,19 @@ fn removing_root_dir_in_settings_removes_series_from_library() -> Result<(), Str
     app.wait_for("Alpha Manga")?;
     assert!(app.screen().shows("Beta Archive"));
 
-    // Navigate to Settings and remove the configured root directory
+    // Navigate to Settings and remove the configured root directory via confirmation dialog
     app.press("label:设置")?;
     app.wait_for("移除")?;
     app.press("移除")?;
+    app.wait_for("移除漫画目录")?;
+    app.press("取消")?;
+    app.wait_for_gone("移除漫画目录", Duration::from_secs(2))?;
+    assert!(!app.screen().shows("尚未添加漫画目录"));
+
+    app.press("label:移除")?;
+    app.wait_for("移除漫画目录")?;
+    app.press("text:移除")?;
+    app.wait_for_gone("移除漫画目录", Duration::from_secs(2))?;
     app.wait_for("尚未添加漫画目录")?;
 
     // Return to Library: removed root's series must be gone and empty state restored
@@ -1198,14 +1210,15 @@ fn android_compact_shell_top_bar_dock_settings_and_manual_dir() -> Result<(), St
     assert!(app.screen().shows("设置"));
     assert!(!app.screen().shows(concat!("v", env!("CARGO_PKG_VERSION"))));
 
-    // Switch to Settings via floating dock, verify Import Files + Manual Directory Input + hidden open_directory
+    // Switch to Settings via floating dock, verify Import Files + collapsed Manual Directory Input + hidden open_directory
     app.press("id:mobile-bottom-dock >> 设置")?;
     app.wait_for("导入文件...")?;
-    assert!(app.screen().id("settings-manual-dir-input").is_ok());
-    assert!(app.screen().shows("添加路径"));
+    assert!(app.screen().shows("手动输入路径"));
     assert!(!app.screen().shows("打开目录"));
 
-    // Add temp library via Manual Directory Input
+    // Expand & add temp library via Manual Directory Input
+    app.press("手动输入路径")?;
+    app.wait_for("id:settings-manual-dir-input")?;
     app.type_text("id:settings-manual-dir-input", &root_str)?;
     app.press("添加路径")?;
 
@@ -1604,8 +1617,10 @@ fn mobile_cols_filter_sheet_settings_about_and_detail_brief_collapse() -> Result
     // Library filter bottom sheet (2/3-col toggle moved into Settings as Small/Large card size)
     assert!(!app.screen().shows("2 列") && !app.screen().shows("3 列"));
 
-    app.press("id:library-filter-drawer-btn >> 筛选")?;
+    app.press("id:library-filter-drawer-btn")?;
     app.wait_for("筛选与排序")?;
+    assert!(app.screen().shows("筛选条件"));
+    assert!(app.screen().shows("排序方式"));
     app.press("label:筛选与排序 >> 漫画")?;
     app.wait_for_gone("筛选与排序", Duration::from_secs(2))?;
 

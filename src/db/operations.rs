@@ -10,20 +10,20 @@ fn to_bytes<T: serde::Serialize>(v: &T) -> Result<Vec<u8>, String> {
     bincode::serde::encode_to_vec(v, bincode::config::standard()).map_err(map_err)
 }
 
-fn from_series_bytes(bytes: &[u8]) -> SeriesRecord {
-    bincode::serde::decode_from_slice::<SeriesRecord, _>(bytes, bincode::config::standard())
-        .map(|(v, _)| v)
-        .or_else(|_| {
-            bincode::serde::decode_from_slice::<SeriesRecordV1, _>(
-                bytes,
-                bincode::config::standard(),
-            )
-            .map(|(v, _)| SeriesRecord::from(v))
-        })
-        .unwrap_or_else(|e| {
-            log::warn!("bincode deserialization failed (using defaults): {e}");
-            SeriesRecord::default()
-        })
+fn from_series_bytes(bytes: &[u8]) -> Option<SeriesRecord> {
+    match bincode::serde::decode_from_slice::<SeriesRecord, _>(bytes, bincode::config::standard()) {
+        Ok((v, _)) => Some(v),
+        Err(_) => match bincode::serde::decode_from_slice::<SeriesRecordV1, _>(
+            bytes,
+            bincode::config::standard(),
+        ) {
+            Ok((v, _)) => Some(SeriesRecord::from(v)),
+            Err(e) => {
+                log::warn!("bincode deserialization failed (skipping corrupt record): {e}");
+                None
+            }
+        },
+    }
 }
 
 fn map_err(e: impl std::fmt::Display) -> String {
@@ -33,7 +33,10 @@ fn map_err(e: impl std::fmt::Display) -> String {
 pub fn get_series(db: &Database, path: &str) -> Option<SeriesRecord> {
     let tx = db.begin_read().ok()?;
     let table = tx.open_table(SERIES_TABLE).ok()?;
-    table.get(path).ok()?.map(|v| from_series_bytes(v.value()))
+    table
+        .get(path)
+        .ok()?
+        .and_then(|v| from_series_bytes(v.value()))
 }
 
 pub fn get_all_series(db: &Database) -> Result<Vec<SeriesRecord>, String> {
@@ -42,7 +45,9 @@ pub fn get_all_series(db: &Database) -> Result<Vec<SeriesRecord>, String> {
     let mut result = Vec::new();
     for entry in table.iter().map_err(map_err)? {
         let (_key, value) = entry.map_err(map_err)?;
-        result.push(from_series_bytes(value.value()));
+        if let Some(rec) = from_series_bytes(value.value()) {
+            result.push(rec);
+        }
     }
     Ok(result)
 }
@@ -72,14 +77,17 @@ pub fn update_series<F: FnMut(&mut SeriesRecord)>(
             .get(path)
             .map_err(map_err)?
             .map(|g| g.value().to_vec());
-        if let Some(data) = bytes {
-            let mut record: SeriesRecord = from_series_bytes(&data);
+        if let Some(data) = bytes
+            && let Some(mut record) = from_series_bytes(&data)
+        {
             updater(&mut record);
-            let encoded = to_bytes(&record)?;
-            table
-                .insert(record.path.as_str(), encoded.as_slice())
-                .map_err(map_err)?;
-            updated = true;
+            if !record.path.is_empty() {
+                let encoded = to_bytes(&record)?;
+                table
+                    .insert(record.path.as_str(), encoded.as_slice())
+                    .map_err(map_err)?;
+                updated = true;
+            }
         }
     }
     tx.commit().map_err(map_err)?;
@@ -88,85 +96,131 @@ pub fn update_series<F: FnMut(&mut SeriesRecord)>(
 
 pub fn prune_missing(db: &Database) -> Result<usize, String> {
     const BATCH: usize = 200;
-    let tx = db.begin_write().map_err(map_err)?;
-    let mut removed = 0;
 
-    {
-        let mut table = tx.open_table(SERIES_TABLE).map_err(map_err)?;
-        let total = table.len().map_err(map_err)? as usize;
-        if total > 0 {
-            let cursor_val: Option<usize> = {
-                let st = tx.open_table(SETTINGS_TABLE).map_err(map_err)?;
-                let val = st.get("prune_cursor_series").map_err(map_err)?;
-                val.and_then(|g| g.value().parse().ok())
-            };
-            let start = cursor_val.unwrap_or(0) % total;
-
-            let to_check: Vec<String> = table
-                .iter()
-                .map_err(map_err)?
-                .skip(start)
-                .take(BATCH)
-                .filter_map(|e| e.ok().map(|(k, _)| k.value().to_owned()))
-                .collect();
-
-            let checked = to_check.len();
-            for p in &to_check {
-                if !std::path::Path::new(p).exists() {
-                    table.remove(p.as_str()).map_err(map_err)?;
-                    removed += 1;
+    // Step 1: Gather candidate keys in a short read transaction so filesystem probes
+    // (`Path::exists`) never run while holding a redb write transaction.
+    let (
+        series_total,
+        series_next,
+        series_candidates,
+        settings_total,
+        settings_next,
+        settings_candidates,
+    ) = {
+        let tx = db.begin_read().map_err(map_err)?;
+        let (s_total, s_next, s_cands) = match tx.open_table(SERIES_TABLE) {
+            Ok(table) => {
+                let total = table.len().map_err(map_err)? as usize;
+                if total == 0 {
+                    (0usize, 0usize, Vec::new())
+                } else {
+                    let start = tx
+                        .open_table(SETTINGS_TABLE)
+                        .ok()
+                        .and_then(|st| {
+                            st.get("prune_cursor_series")
+                                .ok()
+                                .flatten()
+                                .and_then(|g| g.value().parse::<usize>().ok())
+                        })
+                        .unwrap_or(0)
+                        % total;
+                    let cands: Vec<String> = table
+                        .iter()
+                        .map_err(map_err)?
+                        .skip(start)
+                        .take(BATCH)
+                        .filter_map(|e| e.ok().map(|(k, _)| k.value().to_owned()))
+                        .collect();
+                    let next = (start + cands.len()) % total;
+                    (total, next, cands)
                 }
             }
-            let next = (start + checked) % total;
-            let mut st = tx.open_table(SETTINGS_TABLE).map_err(map_err)?;
-            st.insert("prune_cursor_series", next.to_string().as_str())
+            Err(_) => (0usize, 0usize, Vec::new()),
+        };
+
+        let (st_total, st_next, st_cands) = match tx.open_table(SETTINGS_TABLE) {
+            Ok(table) => {
+                let total = table.len().map_err(map_err)? as usize;
+                let start = table
+                    .get("prune_cursor_settings")
+                    .map_err(map_err)?
+                    .and_then(|g| g.value().parse::<usize>().ok())
+                    .unwrap_or(0)
+                    % total.max(1);
+                let mut checked = 0usize;
+                let mut cands: Vec<(String, String)> = Vec::new();
+                for entry in table.iter().map_err(map_err)?.skip(start) {
+                    let (key, val) = entry.map_err(map_err)?;
+                    let k = key.value().to_owned();
+                    checked += 1;
+                    if k.starts_with("progress:")
+                        || k == "last_read_series"
+                        || k == "last_read_favorite"
+                    {
+                        cands.push((k, val.value().to_owned()));
+                    }
+                    if checked >= BATCH {
+                        break;
+                    }
+                }
+                let next = (start + checked) % total.max(1);
+                (total, next, cands)
+            }
+            Err(_) => (0usize, 0usize, Vec::new()),
+        };
+        (s_total, s_next, s_cands, st_total, st_next, st_cands)
+    };
+
+    // Step 2: Check filesystem existence outside any database transaction.
+    let missing_series: Vec<String> = series_candidates
+        .into_iter()
+        .filter(|p| !std::path::Path::new(p).exists())
+        .collect();
+    let missing_settings: Vec<String> = settings_candidates
+        .into_iter()
+        .filter_map(|(k, val)| {
+            if let Some(series_path) = k.strip_prefix("progress:") {
+                (!std::path::Path::new(series_path).exists()).then_some(k)
+            } else if (k == "last_read_series" || k == "last_read_favorite")
+                && !std::path::Path::new(&val).exists()
+            {
+                Some(k)
+            } else {
+                None
+            }
+        })
+        .collect();
+
+    // Step 3: Apply deletions and cursor updates in a tight write transaction.
+    let tx = db.begin_write().map_err(map_err)?;
+    let mut removed = 0usize;
+    if series_total > 0 {
+        let mut table = tx.open_table(SERIES_TABLE).map_err(map_err)?;
+        for p in &missing_series {
+            if table.remove(p.as_str()).map_err(map_err)?.is_some() {
+                removed += 1;
+            }
+        }
+    }
+    {
+        let mut table = tx.open_table(SETTINGS_TABLE).map_err(map_err)?;
+        if series_total > 0 {
+            table
+                .insert("prune_cursor_series", series_next.to_string().as_str())
+                .map_err(map_err)?;
+        }
+        for k in &missing_settings {
+            if table.remove(k.as_str()).map_err(map_err)?.is_some() {
+                removed += 1;
+            }
+        }
+        if settings_total > 0 || !missing_settings.is_empty() {
+            table
+                .insert("prune_cursor_settings", settings_next.to_string().as_str())
                 .map_err(map_err)?;
         }
     }
-
-    {
-        let mut table = tx.open_table(SETTINGS_TABLE).map_err(map_err)?;
-        let total = table.len().map_err(map_err)? as usize;
-        let cursor_key = "prune_cursor_settings";
-        let start: usize = table
-            .get(cursor_key)
-            .map_err(map_err)?
-            .and_then(|g| g.value().parse().ok())
-            .unwrap_or(0)
-            % total.max(1);
-
-        let mut checked = 0usize;
-        let mut removes: Vec<String> = Vec::new();
-
-        for entry in table.iter().map_err(map_err)?.skip(start) {
-            let (key, val) = entry.map_err(map_err)?;
-            let k = key.value().to_owned();
-            checked += 1;
-
-            if let Some(series_path) = k.strip_prefix("progress:")
-                && !std::path::Path::new(series_path).exists()
-            {
-                removes.push(k.clone());
-            } else if (k == "last_read_series" || k == "last_read_favorite")
-                && !std::path::Path::new(val.value()).exists()
-            {
-                removes.push(k);
-            }
-            if checked >= BATCH {
-                break;
-            }
-        }
-
-        for k in &removes {
-            table.remove(k.as_str()).map_err(map_err)?;
-        }
-        let next = (start + checked) % total.max(1);
-        table
-            .insert(cursor_key, next.to_string().as_str())
-            .map_err(map_err)?;
-        removed += removes.len();
-    }
-
     tx.commit().map_err(map_err)?;
     Ok(removed)
 }
@@ -235,14 +289,17 @@ pub fn batch_update<F: FnMut(&mut SeriesRecord)>(
                 .get(path.as_str())
                 .map_err(map_err)?
                 .map(|g| g.value().to_vec());
-            if let Some(data) = bytes {
-                let mut record: SeriesRecord = from_series_bytes(&data);
+            if let Some(data) = bytes
+                && let Some(mut record) = from_series_bytes(&data)
+            {
                 updater(&mut record);
-                let encoded = to_bytes(&record)?;
-                table
-                    .insert(record.path.as_str(), encoded.as_slice())
-                    .map_err(map_err)?;
-                count += 1;
+                if !record.path.is_empty() {
+                    let encoded = to_bytes(&record)?;
+                    table
+                        .insert(record.path.as_str(), encoded.as_slice())
+                        .map_err(map_err)?;
+                    count += 1;
+                }
             }
         }
     }
@@ -263,6 +320,9 @@ pub fn replace_all_series(db: &Database, records: &[SeriesRecord]) -> Result<(),
             table.remove(k.as_str()).map_err(map_err)?;
         }
         for r in records {
+            if r.path.is_empty() {
+                continue;
+            }
             let encoded = to_bytes(r)?;
             table
                 .insert(r.path.as_str(), encoded.as_slice())
@@ -273,8 +333,34 @@ pub fn replace_all_series(db: &Database, records: &[SeriesRecord]) -> Result<(),
     Ok(())
 }
 
-fn normalize_path_for_prefix(raw: &str) -> String {
-    let pb = std::fs::canonicalize(raw).unwrap_or_else(|_| std::path::PathBuf::from(raw));
+fn canonicalize_best_effort(path: &std::path::Path) -> std::path::PathBuf {
+    if let Ok(canon) = std::fs::canonicalize(path) {
+        return canon;
+    }
+    let mut missing_tail: Vec<std::ffi::OsString> = Vec::new();
+    let mut cur = path;
+    while let Some(parent) = cur.parent() {
+        if let Some(name) = cur.file_name() {
+            missing_tail.push(name.to_os_string());
+        } else {
+            break;
+        }
+        if parent.as_os_str().is_empty() {
+            break;
+        }
+        if let Ok(mut canon_parent) = std::fs::canonicalize(parent) {
+            for seg in missing_tail.into_iter().rev() {
+                canon_parent.push(seg);
+            }
+            return canon_parent;
+        }
+        cur = parent;
+    }
+    path.to_path_buf()
+}
+
+pub(crate) fn normalize_path_for_prefix(raw: &str) -> String {
+    let pb = canonicalize_best_effort(std::path::Path::new(raw));
     let mut s = pb.to_string_lossy().into_owned();
     #[cfg(windows)]
     {
@@ -301,7 +387,7 @@ fn normalize_path_for_prefix(raw: &str) -> String {
     s
 }
 
-fn is_under_any_root(series_path: &str, normalized_roots: &[String]) -> bool {
+pub(crate) fn is_under_any_root(series_path: &str, normalized_roots: &[String]) -> bool {
     if normalized_roots.is_empty() {
         return false;
     }
@@ -329,22 +415,33 @@ pub fn prune_series_outside_roots(db: &Database, root_dirs: &[String]) -> Result
         .map(normalize_path_for_prefix)
         .collect();
 
-    let tx = db.begin_write().map_err(map_err)?;
-    let mut removed = 0usize;
-    let mut remaining_paths: HashSet<String> = HashSet::new();
-
-    {
-        let mut table = tx.open_table(SERIES_TABLE).map_err(map_err)?;
-        let all_keys: Vec<String> = table
+    // Read all keys and perform `canonicalize`-based prefix checks outside the write transaction.
+    let all_keys: Vec<String> = {
+        let tx = db.begin_read().map_err(map_err)?;
+        let table = tx.open_table(SERIES_TABLE).map_err(map_err)?;
+        table
             .iter()
             .map_err(map_err)?
             .filter_map(|e| e.ok().map(|(k, _)| k.value().to_owned()))
-            .collect();
-        for key in all_keys {
-            if is_under_any_root(&key, &normalized_roots) {
-                remaining_paths.insert(key);
-            } else {
-                table.remove(key.as_str()).map_err(map_err)?;
+            .collect()
+    };
+
+    let mut to_remove: Vec<String> = Vec::new();
+    let mut remaining_paths: HashSet<String> = HashSet::new();
+    for key in all_keys {
+        if is_under_any_root(&key, &normalized_roots) {
+            remaining_paths.insert(key);
+        } else {
+            to_remove.push(key);
+        }
+    }
+
+    let tx = db.begin_write().map_err(map_err)?;
+    let mut removed = 0usize;
+    {
+        let mut table = tx.open_table(SERIES_TABLE).map_err(map_err)?;
+        for key in &to_remove {
+            if table.remove(key.as_str()).map_err(map_err)?.is_some() {
                 removed += 1;
             }
         }
@@ -644,5 +741,58 @@ mod tests {
         }
         let err = to_bytes(&FailingSerialize).unwrap_err();
         assert!(err.contains("intentional test serialization error"));
+    }
+
+    #[test]
+    fn corrupt_series_bytes_skipped_and_empty_path_not_written() {
+        let dir = tempdir().unwrap();
+        let db = open_at(&dir.path().join("mango.redb")).unwrap();
+
+        let valid_path = dir
+            .path()
+            .join("ValidSeries")
+            .to_string_lossy()
+            .into_owned();
+        let valid_rec = SeriesRecord {
+            path: valid_path.clone(),
+            name: "Valid".to_owned(),
+            ..Default::default()
+        };
+
+        // Insert a valid record alongside raw corrupt bytes under another key.
+        {
+            let tx = db.begin_write().unwrap();
+            {
+                let mut table = tx.open_table(SERIES_TABLE).unwrap();
+                let encoded = to_bytes(&valid_rec).unwrap();
+                table
+                    .insert(valid_path.as_str(), encoded.as_slice())
+                    .unwrap();
+                table
+                    .insert("corrupt-key", [0xFFu8, 0xFE, 0x01, 0x02].as_slice())
+                    .unwrap();
+            }
+            tx.commit().unwrap();
+        }
+
+        // Corrupt bytes are skipped on read and never resurrected under "".
+        assert!(get_series(&db, "corrupt-key").is_none());
+        let all = get_all_series(&db).unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(all[0].path, valid_path);
+        assert!(!update_series(&db, "corrupt-key", |s| s.is_favorite = true).unwrap());
+        assert!(get_series(&db, "").is_none());
+
+        // replace_all_series must defensively skip empty-path records.
+        let empty_rec = SeriesRecord {
+            path: String::new(),
+            name: "ShouldSkip".to_owned(),
+            ..Default::default()
+        };
+        replace_all_series(&db, &[valid_rec, empty_rec]).unwrap();
+        let all_after = get_all_series(&db).unwrap();
+        assert_eq!(all_after.len(), 1);
+        assert_eq!(all_after[0].path, valid_path);
+        assert!(get_series(&db, "").is_none());
     }
 }

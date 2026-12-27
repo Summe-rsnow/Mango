@@ -160,5 +160,10 @@
   "TrayRescan": "Rescan Library",
   "TrayShowHide": "Show / Hide Window",
   "TrayTooltip": "Mango v{version} — Local Manga & Novel Reader",
-  "UploadFile": "Choose local image..."
+  "UploadFile": "Choose local image...",
+  "ErrTxtTooLarge": "TXT file is too large (exceeds 64 MB limit)",
+  "NovelPreface": "Preface",
+  "NovelCover": "Cover",
+  "NovelIllustrationN": "Illustration {num}",
+  "NovelSectionN": "Section {num}"
 }

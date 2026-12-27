@@ -552,7 +552,23 @@ pub(super) fn build_continue_info(db: &Database, series_path: &str) -> Option<Co
     })
 }
 
-pub(super) fn reload_from_db_handle(db: &Database) {
+pub(super) struct DbSnapshot {
+    series: Vec<SeriesSummary>,
+    lib_last: Option<ContinueReadingInfo>,
+    fav_last: Option<ContinueReadingInfo>,
+    current_detail_path: Option<String>,
+    refreshed_detail: Option<SeriesDetail>,
+    refreshed_prog: Option<ReadingProgress>,
+}
+
+pub(super) fn current_detail_path_untracked() -> Option<String> {
+    detail_sig().with_untracked(|d| d.0.as_ref().map(|x| x.path.clone()))
+}
+
+pub(super) fn load_snapshot_from_db(
+    db: &Database,
+    current_detail_path: Option<String>,
+) -> DbSnapshot {
     let series = operations::get_all_series(db)
         .unwrap_or_default()
         .iter()
@@ -566,8 +582,6 @@ pub(super) fn reload_from_db_handle(db: &Database) {
         .ok()
         .flatten()
         .and_then(|p| build_continue_info(db, &p));
-
-    let current_detail_path = detail_sig().with_untracked(|d| d.0.as_ref().map(|x| x.path.clone()));
     let refreshed_detail = current_detail_path
         .as_deref()
         .and_then(|p| operations::get_series(db, p))
@@ -575,16 +589,33 @@ pub(super) fn reload_from_db_handle(db: &Database) {
     let refreshed_prog = current_detail_path
         .as_deref()
         .and_then(|p| operations::get_reading_progress(db, p).ok().flatten());
+    DbSnapshot {
+        series,
+        lib_last,
+        fav_last,
+        current_detail_path,
+        refreshed_detail,
+        refreshed_prog,
+    }
+}
 
+pub(super) fn apply_snapshot(snap: DbSnapshot) {
     batch(|| {
-        all_series_sig().set(AllSeriesState(series));
-        last_read_lib_sig().set(LastReadLibraryState(lib_last));
-        last_read_fav_sig().set(LastReadFavoriteState(fav_last));
-        if current_detail_path.is_some() {
-            detail_sig().set(DetailState(refreshed_detail));
-            detail_progress_sig().set(DetailProgressState(refreshed_prog));
+        all_series_sig().set(AllSeriesState(snap.series));
+        last_read_lib_sig().set(LastReadLibraryState(snap.lib_last));
+        last_read_fav_sig().set(LastReadFavoriteState(snap.fav_last));
+        if snap.current_detail_path.is_some()
+            && current_detail_path_untracked() == snap.current_detail_path
+        {
+            detail_sig().set(DetailState(snap.refreshed_detail));
+            detail_progress_sig().set(DetailProgressState(snap.refreshed_prog));
         }
     });
+}
+
+pub(super) fn reload_from_db_handle(db: &Database) {
+    let detail_path = current_detail_path_untracked();
+    apply_snapshot(load_snapshot_from_db(db, detail_path));
 }
 
 pub(super) fn persist_settings(settings: &AppSettings) {

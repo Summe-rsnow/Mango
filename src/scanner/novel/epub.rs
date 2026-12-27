@@ -19,6 +19,10 @@ use super::xhtml::{
 
 /// Upper bound for any single XML/XHTML entry inside an EPUB (32 MiB) to guard against zip bombs.
 pub(super) const MAX_EPUB_ENTRY_BYTES: u64 = 32 * 1024 * 1024;
+/// Upper bound on spine chapters parsed from a single EPUB during scan.
+const MAX_EPUB_CHAPTERS: usize = 2_000;
+/// Upper bound on cumulative uncompressed bytes read from a single EPUB during scan.
+const MAX_EPUB_TOTAL_BYTES: u64 = 128 * 1024 * 1024;
 
 static NCX_PAIR_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
@@ -49,15 +53,42 @@ static META_RE: LazyLock<Regex> =
 static ITEMREF_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)<itemref\b[^>]*>").expect("valid itemref regex"));
 
-fn zip_read_string(
+fn zip_read_string_budgeted(
     archive_zip: &mut zip::ZipArchive<std::fs::File>,
     inner: &str,
+    remaining_bytes: &mut u64,
 ) -> Option<String> {
+    if *remaining_bytes == 0 {
+        return None;
+    }
     let norm = inner.trim_start_matches('/').replace('\\', "/");
     let entry = archive_zip.by_name(&norm).ok()?;
     let declared_size = entry.size();
-    let bytes = archive::read_bounded(entry, declared_size, MAX_EPUB_ENTRY_BYTES).ok()?;
+    let cap = MAX_EPUB_ENTRY_BYTES.min(*remaining_bytes);
+    let bytes = archive::read_bounded(entry, declared_size, cap).ok()?;
+    *remaining_bytes = remaining_bytes.saturating_sub(bytes.len() as u64);
     Some(decode_text_bytes(&bytes))
+}
+
+fn quick_xhtml_stats(xhtml: &str) -> (usize, bool) {
+    let lower = xhtml.to_ascii_lowercase();
+    let has_img = lower.contains("<img") || lower.contains("<image");
+    let body_slice = if let Some(idx) = lower.find("<body") {
+        &xhtml[idx..]
+    } else {
+        xhtml
+    };
+    let mut in_tag = false;
+    let mut chars = 0usize;
+    for ch in body_slice.chars() {
+        match ch {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag && !c.is_whitespace() => chars += 1,
+            _ => {}
+        }
+    }
+    (chars, has_img)
 }
 
 fn parse_ncx_titles(ncx_xml: &str, ncx_dir: &str) -> HashMap<String, String> {
@@ -167,7 +198,9 @@ pub fn scan_epub_file(epub_path: &str) -> Option<ScannedNovel> {
     let file = std::fs::File::open(epub_path).ok()?;
     let mut zip = zip::ZipArchive::new(file).ok()?;
 
-    let container = zip_read_string(&mut zip, "META-INF/container.xml")?;
+    let mut remaining_bytes = MAX_EPUB_TOTAL_BYTES;
+    let container =
+        zip_read_string_budgeted(&mut zip, "META-INF/container.xml", &mut remaining_bytes)?;
     let opf_path = ROOTFILE_RE
         .captures(&container)
         .and_then(|c| c.get(0))
@@ -178,7 +211,7 @@ pub fn scan_epub_file(epub_path: &str) -> Option<ScannedNovel> {
         .map(|(d, _)| d)
         .unwrap_or("")
         .to_owned();
-    let opf = zip_read_string(&mut zip, &opf_path)?;
+    let opf = zip_read_string_budgeted(&mut zip, &opf_path, &mut remaining_bytes)?;
 
     let fallback_name = Path::new(epub_path)
         .file_stem()
@@ -243,13 +276,13 @@ pub fn scan_epub_file(epub_path: &str) -> Option<ScannedNovel> {
 
     let mut toc_titles: HashMap<String, String> = HashMap::new();
     if let Some(ref nav) = nav_href
-        && let Some(xml) = zip_read_string(&mut zip, nav)
+        && let Some(xml) = zip_read_string_budgeted(&mut zip, nav, &mut remaining_bytes)
     {
         let dir = nav.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
         toc_titles.extend(parse_nav_titles(&xml, dir));
     }
     if let Some(ref ncx) = ncx_href
-        && let Some(xml) = zip_read_string(&mut zip, ncx)
+        && let Some(xml) = zip_read_string_budgeted(&mut zip, ncx, &mut remaining_bytes)
     {
         let dir = ncx.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
         for (k, v) in parse_ncx_titles(&xml, dir) {
@@ -263,11 +296,15 @@ pub fn scan_epub_file(epub_path: &str) -> Option<ScannedNovel> {
         .collect();
 
     let heading_re = &*CHAPTER_HEADING_RE;
+    let loc = bento::bento_locale_untracked();
     let mut chapters: Vec<ChapterSummary> = Vec::new();
     let mut last_is_text = false;
     let mut illus_count: usize = 0;
 
     for (idx, caps) in ITEMREF_RE.captures_iter(&opf).enumerate() {
+        if chapters.len() >= MAX_EPUB_CHAPTERS || remaining_bytes == 0 {
+            break;
+        }
         let tag = caps.get(0).map(|m| m.as_str()).unwrap_or("");
         if extract_attr(tag, "linear")
             .as_deref()
@@ -295,7 +332,23 @@ pub fn scan_epub_file(epub_path: &str) -> Option<ScannedNovel> {
             .or_else(|| toc_titles_lower.get(&href_lower))
             .cloned();
 
-        let xhtml_opt = zip_read_string(&mut zip, href);
+        let xhtml_opt = zip_read_string_budgeted(&mut zip, href, &mut remaining_bytes);
+        if let Some(t) = toc_title {
+            // Fast path: avoid full XHTML body parsing when TOC already provides the title.
+            let (char_count, _has_img) = xhtml_opt
+                .as_deref()
+                .map(quick_xhtml_stats)
+                .unwrap_or((0, false));
+            last_is_text = char_count > 0;
+            chapters.push(ChapterSummary {
+                name: t,
+                path: format!("{epub_path}::epub::{idx}::{href}"),
+                images: Vec::new(),
+                image_count: char_count.min(u32::MAX as usize) as u32,
+            });
+            continue;
+        }
+
         let blocks = xhtml_opt
             .as_deref()
             .map(|x| parse_epub_xhtml(x, epub_path, href))
@@ -313,11 +366,11 @@ pub fn scan_epub_file(epub_path: &str) -> Option<ScannedNovel> {
             .iter()
             .any(|b| matches!(b, NovelBlock::Illustration { .. }));
 
-        if toc_title.is_none() && char_count == 0 && !has_illustrations {
+        if char_count == 0 && !has_illustrations {
             continue;
         }
 
-        if toc_title.is_none() && char_count > 0 {
+        if char_count > 0 {
             let inferred = xhtml_opt
                 .as_deref()
                 .and_then(|x| infer_epub_chapter_title(x, href, &blocks, heading_re));
@@ -338,7 +391,9 @@ pub fn scan_epub_file(epub_path: &str) -> Option<ScannedNovel> {
                 }
                 continue;
             }
-            let ch_title = inferred.unwrap_or_else(|| format!("第 {} 节", chapters.len() + 1));
+            let num_s = (chapters.len() + 1).to_string();
+            let ch_title = inferred
+                .unwrap_or_else(|| crate::i18n::tf(loc, "NovelSectionN", &[("num", &num_s)]));
             last_is_text = true;
             chapters.push(ChapterSummary {
                 name: ch_title,
@@ -349,20 +404,13 @@ pub fn scan_epub_file(epub_path: &str) -> Option<ScannedNovel> {
             continue;
         }
 
-        let ch_title = if let Some(t) = toc_title {
-            last_is_text = char_count > 0;
-            t
-        } else if char_count == 0 && has_illustrations {
-            last_is_text = false;
-            if chapters.is_empty() && href_lower.contains("cover") {
-                "封面".to_owned()
-            } else {
-                illus_count += 1;
-                format!("插图 {illus_count}")
-            }
+        last_is_text = false;
+        let ch_title = if chapters.is_empty() && href_lower.contains("cover") {
+            crate::i18n::t(loc, "NovelCover").to_owned()
         } else {
-            last_is_text = char_count > 0;
-            format!("第 {} 节", chapters.len() + 1)
+            illus_count += 1;
+            let num_s = illus_count.to_string();
+            crate::i18n::tf(loc, "NovelIllustrationN", &[("num", &num_s)])
         };
 
         chapters.push(ChapterSummary {
@@ -396,10 +444,14 @@ pub(super) fn load_epub_chapter(epub_path: &str, rest: &str) -> Result<Vec<Novel
     let mut combined: Vec<NovelBlock> = Vec::new();
     let mut offset = 0usize;
     let mut last_heading: Option<String> = None;
+    let mut remaining_bytes = MAX_EPUB_ENTRY_BYTES;
 
     for href in hrefs.split('|').filter(|s| !s.is_empty()) {
-        let xhtml = zip_read_string(&mut zip, href)
-            .ok_or_else(|| format!("Chapter not found in EPUB: {href}"))?;
+        if remaining_bytes == 0 {
+            return Err("EPUB chapter exceeds size limit".to_owned());
+        }
+        let xhtml = zip_read_string_budgeted(&mut zip, href, &mut remaining_bytes)
+            .ok_or_else(|| format!("Chapter not found or exceeds size limit in EPUB: {href}"))?;
         let part = parse_epub_xhtml(&xhtml, epub_path, href);
         let mut is_first_block_in_part = true;
         for block in part {

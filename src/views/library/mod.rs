@@ -292,10 +292,7 @@ fn continue_reading_banner(is_favorites: bool, compact: Memo<bool>) -> impl Into
             let info_memo = computed(move || store::last_read_summary(is_favorites));
             let cover_memo = computed(move || {
                 let target_path = info_memo.with(|i| i.as_ref().map(|x| x.series_path.clone()))?;
-                store::all_series()
-                    .into_iter()
-                    .find(|s| s.path == target_path)
-                    .and_then(|s| s.cover_path)
+                store::series_cover_path(&target_path)
             });
 
             view()

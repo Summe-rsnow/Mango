@@ -49,9 +49,9 @@ pub use library::{
     all_series, batch_set_status, batch_toggle_favorite, clear_selection, exit_select_mode,
     favorites_count, filter_and_sort_series, filtered_series, import_book_files,
     import_picked_dirs, is_scanning, is_selected, last_read_summary, refresh_series, scan_library,
-    search_query, select_mode, selected_count, selected_paths, set_search_query, set_series_status,
-    set_status_filter, sort_asc, sort_key, status_filter, toggle_favorite, toggle_select_mode,
-    toggle_selected, toggle_sort, total_series_count,
+    search_query, select_mode, selected_count, selected_paths, series_cover_path, set_search_query,
+    set_series_status, set_status_filter, sort_asc, sort_key, status_filter, toggle_favorite,
+    toggle_select_mode, toggle_selected, toggle_sort, total_series_count,
 };
 pub use mobile::{
     active_action_sheet, close_action_sheet, handle_mobile_back, mobile_bottom_bar_visible,

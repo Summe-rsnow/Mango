@@ -33,58 +33,60 @@ where
     list.sort_by(|a, b| natural_cmp(key(a), key(b)));
 }
 
-/// Natural comparison ordering ASCII digit runs numerically (`2` < `10`).
+/// Natural comparison ordering ASCII digit runs numerically (`2` < `10`) with zero allocations.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
-    let mut i = 0;
-    let mut j = 0;
-    let a_chars: Vec<char> = a.chars().collect();
-    let b_chars: Vec<char> = b.chars().collect();
+    let mut ia = a.chars().peekable();
+    let mut ib = b.chars().peekable();
     loop {
-        if i >= a_chars.len() && j >= b_chars.len() {
-            return Ordering::Equal;
-        }
-        if i >= a_chars.len() {
-            return Ordering::Less;
-        }
-        if j >= b_chars.len() {
-            return Ordering::Greater;
-        }
-
-        if a_chars[i].is_ascii_digit() && b_chars[j].is_ascii_digit() {
-            let mut na = 0u64;
-            let mut nb = 0u64;
-            while i < a_chars.len() && a_chars[i].is_ascii_digit() {
-                na = na
-                    .saturating_mul(10)
-                    .saturating_add((a_chars[i] as u64) - ('0' as u64));
-                i += 1;
+        match (ia.peek().copied(), ib.peek().copied()) {
+            (None, None) => return Ordering::Equal,
+            (None, Some(_)) => return Ordering::Less,
+            (Some(_), None) => return Ordering::Greater,
+            (Some(ca), Some(cb)) if ca.is_ascii_digit() && cb.is_ascii_digit() => {
+                let mut na = 0u64;
+                let mut nb = 0u64;
+                while let Some(d) = ia.peek().copied() {
+                    if !d.is_ascii_digit() {
+                        break;
+                    }
+                    na = na
+                        .saturating_mul(10)
+                        .saturating_add((d as u64) - ('0' as u64));
+                    ia.next();
+                }
+                while let Some(d) = ib.peek().copied() {
+                    if !d.is_ascii_digit() {
+                        break;
+                    }
+                    nb = nb
+                        .saturating_mul(10)
+                        .saturating_add((d as u64) - ('0' as u64));
+                    ib.next();
+                }
+                if na != nb {
+                    return na.cmp(&nb);
+                }
             }
-            while j < b_chars.len() && b_chars[j].is_ascii_digit() {
-                nb = nb
-                    .saturating_mul(10)
-                    .saturating_add((b_chars[j] as u64) - ('0' as u64));
-                j += 1;
+            (Some(ca), Some(cb)) if ca != cb => return ca.cmp(&cb),
+            (Some(_), Some(_)) => {
+                ia.next();
+                ib.next();
             }
-            if na != nb {
-                return na.cmp(&nb);
-            }
-        } else if a_chars[i] != b_chars[j] {
-            return a_chars[i].cmp(&b_chars[j]);
-        } else {
-            i += 1;
-            j += 1;
         }
     }
 }
 
-fn chapters_to_records(series_path: &str, media_kind: MediaKind) -> Vec<ChapterRecord> {
-    let list = match media_kind {
-        MediaKind::Comic => scan_series(series_path),
-        MediaKind::Novel => scan_novel_series(series_path)
-            .map(|n| n.chapters)
-            .unwrap_or_default(),
-    };
-    list.into_iter()
+/// Full scanned series payload reusing chapter records and novel metadata without re-scanning.
+#[derive(Debug, Clone)]
+pub struct ScannedSeries {
+    pub summary: SeriesSummary,
+    pub chapters: Vec<ChapterRecord>,
+    pub author: Option<String>,
+}
+
+fn summaries_to_chapter_records(chapters: Vec<ChapterSummary>) -> Vec<ChapterRecord> {
+    chapters
+        .into_iter()
         .map(|c| ChapterRecord {
             name: c.name,
             path: c.path,
@@ -219,9 +221,11 @@ pub fn scan_series(series_dir: &str) -> Vec<ChapterSummary> {
     }
 }
 
-/// Scans all `root_dirs` for comic series directories and local novel files/folders.
-pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
-    let mut result = Vec::new();
+/// Scans all `root_dirs` returning full [`ScannedSeries`] items alongside the subset of
+/// `root_dirs` that were actually accessible on disk during this scan.
+pub fn scan_library_with_roots(root_dirs: &[String]) -> (Vec<ScannedSeries>, Vec<String>) {
+    let mut result: Vec<ScannedSeries> = Vec::new();
+    let mut accessible_roots: Vec<String> = Vec::new();
     for root in root_dirs {
         let root_path = Path::new(root);
         if !root_path.is_dir() {
@@ -234,6 +238,7 @@ pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
                 continue;
             }
         };
+        accessible_roots.push(root.clone());
         let count_before_root = result.len();
         for entry in entries.flatten() {
             let path = entry.path();
@@ -246,15 +251,21 @@ pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
                     if let Some(scanned) = scan_novel_series(&path_str)
                         && !scanned.chapters.is_empty()
                     {
-                        result.push(SeriesSummary {
-                            path: path_str,
-                            name: scanned.name,
-                            chapter_count: scanned.chapters.len(),
-                            cover_path: scanned.cover_path,
-                            is_favorite: false,
-                            status: ReadingStatus::None,
-                            summary: scanned.summary,
-                            media_kind: MediaKind::Novel,
+                        let chapter_count = scanned.chapters.len();
+                        let chapters = summaries_to_chapter_records(scanned.chapters);
+                        result.push(ScannedSeries {
+                            summary: SeriesSummary {
+                                path: path_str,
+                                name: scanned.name,
+                                chapter_count,
+                                cover_path: scanned.cover_path,
+                                is_favorite: false,
+                                status: ReadingStatus::None,
+                                summary: scanned.summary,
+                                media_kind: MediaKind::Novel,
+                            },
+                            chapters,
+                            author: scanned.author,
                         });
                     }
                 } else if archive::is_archive(&path_str) {
@@ -266,15 +277,21 @@ pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
                             .and_then(|n| n.to_str())
                             .unwrap_or("")
                             .to_owned();
-                        result.push(SeriesSummary {
-                            path: path_str,
-                            name,
-                            chapter_count: chapters.len(),
-                            cover_path: cover,
-                            is_favorite: false,
-                            status: ReadingStatus::None,
-                            summary: None,
-                            media_kind: MediaKind::Comic,
+                        let chapter_count = chapters.len();
+                        let records = summaries_to_chapter_records(chapters);
+                        result.push(ScannedSeries {
+                            summary: SeriesSummary {
+                                path: path_str,
+                                name,
+                                chapter_count,
+                                cover_path: cover,
+                                is_favorite: false,
+                                status: ReadingStatus::None,
+                                summary: None,
+                                media_kind: MediaKind::Comic,
+                            },
+                            chapters: records,
+                            author: None,
                         });
                     }
                 }
@@ -291,30 +308,42 @@ pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
                     .and_then(|n| n.to_str())
                     .unwrap_or("")
                     .to_owned();
-                result.push(SeriesSummary {
-                    path: path_str,
-                    name,
-                    chapter_count: chapters.len(),
-                    cover_path: cover,
-                    is_favorite: false,
-                    status: ReadingStatus::None,
-                    summary: None,
-                    media_kind: MediaKind::Comic,
+                let chapter_count = chapters.len();
+                let records = summaries_to_chapter_records(chapters);
+                result.push(ScannedSeries {
+                    summary: SeriesSummary {
+                        path: path_str,
+                        name,
+                        chapter_count,
+                        cover_path: cover,
+                        is_favorite: false,
+                        status: ReadingStatus::None,
+                        summary: None,
+                        media_kind: MediaKind::Comic,
+                    },
+                    chapters: records,
+                    author: None,
                 });
                 continue;
             }
             if let Some(scanned) = novel::scan_txt_folder(&path_str)
                 && !scanned.chapters.is_empty()
             {
-                result.push(SeriesSummary {
-                    path: path_str,
-                    name: scanned.name,
-                    chapter_count: scanned.chapters.len(),
-                    cover_path: scanned.cover_path,
-                    is_favorite: false,
-                    status: ReadingStatus::None,
-                    summary: scanned.summary,
-                    media_kind: MediaKind::Novel,
+                let chapter_count = scanned.chapters.len();
+                let chapters = summaries_to_chapter_records(scanned.chapters);
+                result.push(ScannedSeries {
+                    summary: SeriesSummary {
+                        path: path_str,
+                        name: scanned.name,
+                        chapter_count,
+                        cover_path: scanned.cover_path,
+                        is_favorite: false,
+                        status: ReadingStatus::None,
+                        summary: scanned.summary,
+                        media_kind: MediaKind::Novel,
+                    },
+                    chapters,
+                    author: scanned.author,
                 });
             }
         }
@@ -328,41 +357,72 @@ pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
                     .unwrap_or(root)
                     .to_owned();
                 let cover = direct_images.first().cloned();
-                result.push(SeriesSummary {
+                let record = ChapterRecord {
+                    name: name.clone(),
                     path: root.to_owned(),
-                    name,
-                    chapter_count: 1,
-                    cover_path: cover,
-                    is_favorite: false,
-                    status: ReadingStatus::None,
-                    summary: None,
-                    media_kind: MediaKind::Comic,
+                    image_count: direct_images.len() as u32,
+                    images: direct_images,
+                };
+                result.push(ScannedSeries {
+                    summary: SeriesSummary {
+                        path: root.to_owned(),
+                        name,
+                        chapter_count: 1,
+                        cover_path: cover,
+                        is_favorite: false,
+                        status: ReadingStatus::None,
+                        summary: None,
+                        media_kind: MediaKind::Comic,
+                    },
+                    chapters: vec![record],
+                    author: None,
                 });
             } else if let Some(scanned) = novel::scan_txt_folder(root)
                 && !scanned.chapters.is_empty()
             {
-                result.push(SeriesSummary {
-                    path: root.to_owned(),
-                    name: scanned.name,
-                    chapter_count: scanned.chapters.len(),
-                    cover_path: scanned.cover_path,
-                    is_favorite: false,
-                    status: ReadingStatus::None,
-                    summary: scanned.summary,
-                    media_kind: MediaKind::Novel,
+                let chapter_count = scanned.chapters.len();
+                let chapters = summaries_to_chapter_records(scanned.chapters);
+                result.push(ScannedSeries {
+                    summary: SeriesSummary {
+                        path: root.to_owned(),
+                        name: scanned.name,
+                        chapter_count,
+                        cover_path: scanned.cover_path,
+                        is_favorite: false,
+                        status: ReadingStatus::None,
+                        summary: scanned.summary,
+                        media_kind: MediaKind::Novel,
+                    },
+                    chapters,
+                    author: scanned.author,
                 });
             }
         }
     }
-    log::info!("library scan complete: {} items", result.len());
-    result
+    log::info!(
+        "library scan complete: {} items across {} accessible roots",
+        result.len(),
+        accessible_roots.len()
+    );
+    (result, accessible_roots)
 }
 
-/// Merges freshly scanned series into `db`, preserving user metadata and custom covers
-/// while dropping series that are no longer present in the scanned root directories.
-pub fn merge_into_db(
+/// Scans all `root_dirs` for comic series directories and local novel files/folders.
+pub fn scan_library(root_dirs: &[String]) -> Vec<SeriesSummary> {
+    scan_library_with_roots(root_dirs)
+        .0
+        .into_iter()
+        .map(|s| s.summary)
+        .collect()
+}
+
+/// Merges freshly scanned series (reusing already-scanned chapters/metadata) into `db`,
+/// preserving user metadata for series under temporarily inaccessible/unmounted roots and
+/// only pruning vanished series under `accessible_roots`.
+pub fn merge_into_db_for_roots(
     db: &redb::Database,
-    scanned: Vec<SeriesSummary>,
+    scanned: Vec<ScannedSeries>,
+    accessible_roots: &[String],
 ) -> Result<ScanResult, String> {
     let existing = operations::get_all_series(db)?;
     let mut existing_map: HashMap<String, SeriesRecord> =
@@ -372,33 +432,28 @@ pub fn merge_into_db(
     let mut seen: HashSet<String> = HashSet::with_capacity(scanned.len());
     let mut added = 0;
 
-    for s in &scanned {
+    for item in scanned {
+        let s = item.summary;
         if !seen.insert(s.path.clone()) {
             continue;
         }
-        let chapters = chapters_to_records(&s.path, s.media_kind);
         if let Some(mut existing) = existing_map.remove(&s.path) {
             let keep_custom = existing
                 .cover_path
                 .as_deref()
                 .is_some_and(|p| p.contains("::") || Path::new(p).exists());
             if !keep_custom && s.cover_path.is_some() {
-                existing.cover_path = s.cover_path.clone();
+                existing.cover_path = s.cover_path;
             }
             existing.media_kind = s.media_kind;
-            existing.chapters = chapters;
+            existing.chapters = item.chapters;
             existing.last_scanned = chrono::Utc::now().to_rfc3339();
             new_records.push(existing);
         } else {
-            let epub_meta = if s.media_kind == MediaKind::Novel && novel::is_epub(&s.path) {
-                novel::scan_epub_file(&s.path)
-            } else {
-                None
-            };
             new_records.push(SeriesRecord {
-                path: s.path.clone(),
-                name: s.name.clone(),
-                author: epub_meta.as_ref().and_then(|m| m.author.clone()),
+                path: s.path,
+                name: s.name,
+                author: item.author,
                 language: None,
                 r#type: if s.media_kind == MediaKind::Novel {
                     Some("Novel".to_owned())
@@ -406,18 +461,35 @@ pub fn merge_into_db(
                     None
                 },
                 tags: Vec::new(),
-                summary: s
-                    .summary
-                    .clone()
-                    .or_else(|| epub_meta.and_then(|m| m.summary)),
-                cover_path: s.cover_path.clone(),
+                summary: s.summary,
+                cover_path: s.cover_path,
                 status: ReadingStatus::None,
                 is_favorite: false,
-                chapters,
+                chapters: item.chapters,
                 last_scanned: chrono::Utc::now().to_rfc3339(),
                 media_kind: s.media_kind,
             });
             added += 1;
+        }
+    }
+
+    // Preserve existing records belonging to roots that were NOT accessible during this scan
+    // (e.g., temporarily disconnected external drives or revoked permissions).
+    let normalized_accessible: Vec<String> = accessible_roots
+        .iter()
+        .map(|d| d.trim())
+        .filter(|d| !d.is_empty())
+        .map(operations::normalize_path_for_prefix)
+        .collect();
+    if !normalized_accessible.is_empty() {
+        for (path, rec) in existing_map {
+            if !operations::is_under_any_root(&path, &normalized_accessible) {
+                new_records.push(rec);
+            }
+        }
+    } else {
+        for (_path, rec) in existing_map {
+            new_records.push(rec);
         }
     }
 
@@ -431,6 +503,36 @@ pub fn merge_into_db(
         added,
         total_series: new_records.len(),
     })
+}
+
+/// Merges freshly scanned series summaries into `db`, preserving user metadata and custom covers.
+pub fn merge_into_db(
+    db: &redb::Database,
+    scanned: Vec<SeriesSummary>,
+) -> Result<ScanResult, String> {
+    let mut detailed = Vec::with_capacity(scanned.len());
+    let mut roots_set: HashSet<String> = HashSet::new();
+    for s in scanned {
+        if let Some(parent) = Path::new(&s.path).parent().and_then(|p| p.to_str())
+            && !parent.is_empty()
+        {
+            roots_set.insert(parent.to_owned());
+        }
+        let (chapters, author) = match s.media_kind {
+            MediaKind::Comic => (summaries_to_chapter_records(scan_series(&s.path)), None),
+            MediaKind::Novel => match scan_novel_series(&s.path) {
+                Some(n) => (summaries_to_chapter_records(n.chapters), n.author),
+                None => (Vec::new(), None),
+            },
+        };
+        detailed.push(ScannedSeries {
+            summary: s,
+            chapters,
+            author,
+        });
+    }
+    let accessible_roots: Vec<String> = roots_set.into_iter().collect();
+    merge_into_db_for_roots(db, detailed, &accessible_roots)
 }
 
 #[cfg(test)]
@@ -569,5 +671,65 @@ mod tests {
         let removed_all = operations::prune_series_outside_roots(&db, &[]).unwrap();
         assert_eq!(removed_all, 1);
         assert!(operations::get_all_series(&db).unwrap().is_empty());
+    }
+
+    #[test]
+    fn merge_into_db_for_roots_preserves_offline_root_and_prunes_vanished_under_accessible_root() {
+        let tmp = tempdir().unwrap();
+        let root_online = tmp.path().join("OnlineRoot");
+        let root_offline = tmp.path().join("OfflineRoot");
+        let s_keep = root_online.join("KeepManga");
+        let s_vanish = root_online.join("VanishManga");
+        let s_offline = root_offline.join("OfflineManga");
+
+        std::fs::create_dir_all(&s_keep).unwrap();
+        std::fs::create_dir_all(&s_vanish).unwrap();
+        std::fs::create_dir_all(&s_offline).unwrap();
+        std::fs::write(s_keep.join("1.png"), b"k1").unwrap();
+        std::fs::write(s_vanish.join("1.png"), b"v1").unwrap();
+        std::fs::write(s_offline.join("1.png"), b"o1").unwrap();
+
+        let root_online_str = root_online.to_string_lossy().into_owned();
+        let root_offline_str = root_offline.to_string_lossy().into_owned();
+        let s_keep_str = s_keep.to_string_lossy().into_owned();
+        let s_vanish_str = s_vanish.to_string_lossy().into_owned();
+        let s_offline_str = s_offline.to_string_lossy().into_owned();
+
+        let db = open_at(&tmp.path().join("test.redb")).unwrap();
+        let (initial_scanned, initial_roots) =
+            scan_library_with_roots(&[root_online_str.clone(), root_offline_str.clone()]);
+        assert_eq!(initial_scanned.len(), 3);
+        assert_eq!(initial_roots.len(), 2);
+        merge_into_db_for_roots(&db, initial_scanned, &initial_roots).unwrap();
+
+        // Customize metadata on the soon-to-be-offline series.
+        operations::update_series(&db, &s_offline_str, |s| {
+            s.is_favorite = true;
+            s.name = "My Offline Favorite".to_owned();
+        })
+        .unwrap();
+
+        // Delete VanishManga from the online root, and take OfflineRoot offline completely.
+        std::fs::remove_dir_all(&s_vanish).unwrap();
+        std::fs::remove_dir_all(&root_offline).unwrap();
+
+        let (rescan, accessible) =
+            scan_library_with_roots(&[root_online_str.clone(), root_offline_str.clone()]);
+        assert_eq!(accessible, vec![root_online_str]);
+        assert_eq!(rescan.len(), 1);
+        assert_eq!(rescan[0].summary.path, s_keep_str);
+
+        let res = merge_into_db_for_roots(&db, rescan, &accessible).unwrap();
+        assert_eq!(res.total_series, 2);
+
+        assert!(operations::get_series(&db, &s_keep_str).is_some());
+        assert!(
+            operations::get_series(&db, &s_vanish_str).is_none(),
+            "vanished series under accessible root must be pruned even after deletion from disk"
+        );
+        let preserved = operations::get_series(&db, &s_offline_str)
+            .expect("series under offline root must be preserved");
+        assert!(preserved.is_favorite);
+        assert_eq!(preserved.name, "My Offline Favorite");
     }
 }

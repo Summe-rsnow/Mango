@@ -1670,3 +1670,74 @@ fn mobile_cols_filter_sheet_settings_about_and_detail_brief_collapse() -> Result
     assert!(saved.haptics_enabled);
     Ok(())
 }
+
+#[test]
+fn android_tablet_detail_sidebar_clears_status_bar() -> Result<(), String> {
+    let lib = create_temp_library();
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let guard = TEST_INIT_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    *PENDING_LAUNCH.lock().unwrap() = Some(TestLaunchConfig {
+        db_path: lib.db_path.clone(),
+        root_dir: Some(root_str),
+    });
+    let tokens = nsh_base::tokens_of(Some(include_str!("../theme.json"))).expect("tokens");
+    let mut cfg = EngineConfig::new(Root::of::<IsolatedMangoApp>().tokens(tokens));
+    cfg.viewport = Size::new(Points(1024.0), Points(768.0));
+    cfg.environment.os = Os::Android;
+    cfg.environment.idiom = Idiom::Pad;
+    cfg.environment.safe_area.top = Points(48.0);
+    cfg.environment.safe_area.bottom = Points(24.0);
+    cfg.environment.safe_area.left = Points(20.0);
+    let mut app = Headless::start(cfg).map_err(|e| e.to_string())?;
+    app.wait_for("书库")?;
+    let mut app = TestApp { app, _guard: guard };
+
+    app.press("id:test-add-root")?;
+    app.wait_for("Alpha Manga")?;
+
+    let lib_before = app
+        .screen()
+        .layout("label:书库")?
+        .expect("sidebar Library button layout")
+        .bounds;
+    assert!(
+        lib_before.origin.y.0 >= 60.0,
+        "sidebar should clear mobile top bar on Library, got y={}",
+        lib_before.origin.y.0
+    );
+
+    app.press("Alpha Manga")?;
+    app.wait_for("id:detail-screen")?;
+
+    let lib_detail = app
+        .screen()
+        .layout("label:书库")?
+        .expect("sidebar Library button layout on Detail")
+        .bounds;
+    assert!(
+        lib_detail.origin.y.0 >= 60.0,
+        "sidebar should clear status bar (48pt) + 12pt padding on Detail, got y={}",
+        lib_detail.origin.y.0
+    );
+    assert!(
+        lib_detail.origin.x.0 >= 20.0,
+        "sidebar should clear left safe area (20pt) on Detail, got x={}",
+        lib_detail.origin.x.0
+    );
+
+    app.press("label:返回")?;
+    app.wait_for_gone("id:detail-screen", Duration::from_secs(2))?;
+    let lib_after = app
+        .screen()
+        .layout("label:书库")?
+        .expect("sidebar Library button layout after back")
+        .bounds;
+    assert!(
+        lib_after.origin.y.0 >= lib_before.origin.y.0 - 0.5,
+        "sidebar should sit back below mobile top bar after leaving Detail, before={} after={}",
+        lib_before.origin.y.0,
+        lib_after.origin.y.0
+    );
+
+    Ok(())
+}

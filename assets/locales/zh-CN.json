@@ -160,5 +160,10 @@
   "TrayRescan": "重新扫描书库",
   "TrayShowHide": "显示/隐藏窗口",
   "TrayTooltip": "Mango v{version} — 本地漫画与小说阅读器",
-  "UploadFile": "从本地选择图片..."
+  "UploadFile": "从本地选择图片...",
+  "ErrTxtTooLarge": "TXT 文件过大（超出 64 MB 上限）",
+  "NovelPreface": "前言",
+  "NovelCover": "封面",
+  "NovelIllustrationN": "插图 {num}",
+  "NovelSectionN": "第 {num} 节"
 }

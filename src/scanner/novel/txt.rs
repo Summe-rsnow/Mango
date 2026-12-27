@@ -38,15 +38,47 @@ pub fn decode_text_bytes(bytes: &[u8]) -> String {
     cow.into_owned()
 }
 
+const MAX_TXT_FILE_BYTES: u64 = 64 * 1024 * 1024;
+
 pub(super) fn read_text_file(path: &str) -> Result<String, String> {
-    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read text file: {e}"))?;
+    use std::io::Read;
+    let file = std::fs::File::open(path).map_err(|e| format!("Cannot read text file: {e}"))?;
+    let meta = file
+        .metadata()
+        .map_err(|e| format!("Cannot inspect text file: {e}"))?;
+    if meta.len() > MAX_TXT_FILE_BYTES {
+        return Err(crate::i18n::t(bento::bento_locale_untracked(), "ErrTxtTooLarge").to_owned());
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_TXT_FILE_BYTES.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|e| format!("Cannot read text file: {e}"))?;
+    if bytes.len() as u64 > MAX_TXT_FILE_BYTES {
+        return Err(crate::i18n::t(bento::bento_locale_untracked(), "ErrTxtTooLarge").to_owned());
+    }
     Ok(decode_text_bytes(&bytes))
+}
+
+fn normalize_newlines(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            out.push('\n');
+        } else {
+            out.push(c);
+        }
+    }
+    out
 }
 
 /// Splits plain text into `(title, body_lines)` chapters.
 pub(super) fn split_txt_into_chapters(raw: &str, fallback_title: &str) -> Vec<(String, String)> {
     let re = &*CHAPTER_HEADING_RE;
-    let normalized = raw.replace("\r\n", "\n").replace('\r', "\n");
+    let normalized = normalize_newlines(raw);
     let mut chapters: Vec<(String, String)> = Vec::new();
     let mut cur_title = String::new();
     let mut cur_body = String::new();
@@ -56,7 +88,7 @@ pub(super) fn split_txt_into_chapters(raw: &str, fallback_title: &str) -> Vec<(S
         if !trimmed.is_empty() && trimmed.chars().count() <= 64 && re.is_match(trimmed) {
             if !cur_body.trim().is_empty() || !cur_title.is_empty() {
                 let title = if cur_title.is_empty() {
-                    "前言".to_owned()
+                    crate::i18n::t(bento::bento_locale_untracked(), "NovelPreface").to_owned()
                 } else {
                     cur_title.clone()
                 };

@@ -264,3 +264,39 @@ fn picked_ephemeral_dirs_copy_persistently_and_direct_series_root_scans() {
     assert_eq!(direct_scan.len(), 1);
     assert_eq!(direct_scan[0].name, "DirectComic");
 }
+
+#[test]
+fn bounded_src_cache_enforces_byte_budget_lru_and_background_trim() {
+    use nsh_core::element::ImageSrc;
+    use std::collections::HashSet;
+
+    let mut cache = state::BoundedSrcCache::new(4, 100);
+    cache.insert("a".into(), ImageSrc::from("a"), 40);
+    cache.insert("b".into(), ImageSrc::from("b"), 40);
+    // Touch "a" so "b" becomes least-recently-used.
+    assert!(cache.get("a").is_some());
+    cache.insert("c".into(), ImageSrc::from("c"), 40);
+    assert!(cache.peek("b").is_none(), "LRU entry must be evicted");
+    assert!(cache.peek("a").is_some());
+    assert!(cache.peek("c").is_some());
+    assert_eq!(cache.stats(), (2, 80));
+
+    // A single entry exceeding max_bytes stays resident instead of thrashing.
+    cache.insert("huge".into(), ImageSrc::from("huge"), 200);
+    assert_eq!(cache.stats(), (1, 200));
+
+    // Background trim keeps visible paths and bounds non-visible entries & bytes.
+    let mut bg = state::BoundedSrcCache::new(10, 500);
+    for i in 0..8 {
+        bg.insert(format!("k{i}"), ImageSrc::from(format!("k{i}")), 20);
+    }
+    let keep_vis: HashSet<String> = ["k0".to_owned(), "k1".to_owned()].into_iter().collect();
+    let evicted = bg.trim_for_background(&keep_vis, 100, 2);
+    assert_eq!(evicted, 4);
+    assert!(bg.peek("k0").is_some());
+    assert!(bg.peek("k1").is_some());
+    assert!(bg.peek("k7").is_some());
+    assert!(bg.peek("k6").is_some());
+    assert!(bg.peek("k2").is_none());
+    assert!(state::image_shard_index("any-path") < state::IMAGE_SHARDS);
+}

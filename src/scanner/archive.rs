@@ -44,6 +44,11 @@ pub(crate) fn read_bounded<R: Read>(
     Ok(data)
 }
 
+fn is_ignored_entry(name: &str) -> bool {
+    name.split(['/', '\\'])
+        .any(|seg| seg == "__MACOSX" || seg.starts_with('.'))
+}
+
 /// Lists image entries inside a ZIP/CBZ archive, sorted in natural order.
 pub fn list_archive_images(archive_path: &str) -> Result<Vec<String>, String> {
     let file =
@@ -62,7 +67,7 @@ pub fn list_archive_images(archive_path: &str) -> Result<Vec<String>, String> {
             continue;
         };
         let name = name.into_owned();
-        if is_image(&name) && !name.starts_with("__MACOSX") && !name.starts_with('.') {
+        if is_image(&name) && !is_ignored_entry(&name) {
             images.push(name);
         }
     }
@@ -76,9 +81,15 @@ pub fn read_archive_image(archive_path: &str, inner_path: &str) -> Result<Vec<u8
         std::fs::File::open(archive_path).map_err(|e| format!("Cannot open archive: {e}"))?;
     let mut archive = zip::ZipArchive::new(file).map_err(|e| format!("Invalid archive: {e}"))?;
 
-    let normalized = inner_path.replace('\\', "/");
+    let normalized_slash = inner_path.replace('\\', "/");
+    let normalized_backslash = inner_path.replace('/', "\\");
+    let idx = archive
+        .index_for_name(inner_path)
+        .or_else(|| archive.index_for_name(&normalized_slash))
+        .or_else(|| archive.index_for_name(&normalized_backslash))
+        .ok_or_else(|| format!("Entry not found in archive: {inner_path}"))?;
     let entry = archive
-        .by_name(&normalized)
+        .by_index(idx)
         .map_err(|e| format!("Entry not found in archive: {e}"))?;
     let declared_size = entry.size();
     read_bounded(entry, declared_size, MAX_IMAGE_SIZE)
@@ -119,5 +130,31 @@ mod tests {
         }
         let err = read_archive_image(cbz_path.to_str().unwrap(), "01.png").unwrap_err();
         assert!(err.contains("exceeds maximum allowed size"));
+    }
+
+    #[test]
+    fn list_and_read_handle_backslash_entries_and_filter_nested_macos_junk() {
+        let dir = tempfile::tempdir().unwrap();
+        let cbz_path = dir.path().join("win_packed.cbz");
+        {
+            let file = std::fs::File::create(&cbz_path).unwrap();
+            let mut zip = zip::ZipWriter::new(file);
+            for (name, body) in [
+                (r"ch1\01.png", b"page1".as_slice()),
+                (r"ch1\02.png", b"page2".as_slice()),
+                ("ch1/__MACOSX/03.png", b"junk1".as_slice()),
+                ("ch1/._01.png", b"junk2".as_slice()),
+                (".hidden/04.png", b"junk3".as_slice()),
+            ] {
+                zip.start_file(name, SimpleFileOptions::default()).unwrap();
+                zip.write_all(body).unwrap();
+            }
+            zip.finish().unwrap();
+        }
+        let cbz_str = cbz_path.to_str().unwrap();
+        let images = list_archive_images(cbz_str).unwrap();
+        assert_eq!(images, vec![r"ch1\01.png", r"ch1\02.png"]);
+        assert_eq!(read_archive_image(cbz_str, &images[0]).unwrap(), b"page1");
+        assert_eq!(read_archive_image(cbz_str, "ch1/02.png").unwrap(), b"page2");
     }
 }

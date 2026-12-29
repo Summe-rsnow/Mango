@@ -42,12 +42,17 @@ pub fn open_reader(series_path: String, chapter_path: String) {
     ) {
         reader_flush_progress();
     }
+    cancel_debounced_progress_save();
+    PENDING_NOVEL_START_AT_END.store(false, Ordering::Release);
     CHAPTER_GATE.advance();
+    HOOK_CHAPTER_CHANGES.fetch_add(1, Ordering::AcqRel);
+    *LAST_GATE_CHAPTER.lock() = (series_path.clone(), chapter_path.clone());
     READER_VISIBLE_PATHS.lock().clear();
     READER_PREFETCH_PAUSED.store(false, Ordering::Release);
     batch(|| {
         reader_series_sig().set(ReaderSeriesState(series_path.clone()));
         reader_chapter_sig().set(ReaderChapterState(chapter_path.clone()));
+        reader_chapter_idx_sig().set(ReaderChapterIdxState(0));
         reader_loading_sig().set(ReaderLoadingState(true));
         reader_images_sig().set(ReaderImagesState(Vec::new()));
         reader_page_sig().set(ReaderPageState(0));
@@ -73,28 +78,43 @@ fn load_reader_chapter(series_path: String, chapter_path: String, start_pos: Cha
     };
 
     reader_loading_sig().set(ReaderLoadingState(true));
+    let gate_token = CHAPTER_GATE.current();
     let sr_clone = series_path.clone();
     let ch_clone = chapter_path.clone();
     let is_double = reader_is_double_untracked();
 
     spawn_root(async move {
         let data = blocking(move || {
-            let db_guard = db_arc.lock();
-            let rec = operations::get_series(&db_guard, &sr_clone);
-            let mut chapters: Vec<ChapterSummary> = rec
-                .as_ref()
-                .map(|r| {
-                    r.chapters
-                        .iter()
-                        .map(|c| ChapterSummary {
-                            name: c.name.clone(),
-                            path: c.path.clone(),
-                            images: c.images.clone(),
-                            image_count: c.image_count,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            flush_pending_db_writes_on_bg(&db_arc);
+            let (mut chapters, saved_page) = {
+                let db_guard = db_arc.lock();
+                let rec = operations::get_series(&db_guard, &sr_clone);
+                let chapters: Vec<ChapterSummary> = rec
+                    .as_ref()
+                    .map(|r| {
+                        r.chapters
+                            .iter()
+                            .map(|c| ChapterSummary {
+                                name: c.name.clone(),
+                                path: c.path.clone(),
+                                images: c.images.clone(),
+                                image_count: c.image_count,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                let saved_page = if start_pos == ChapterStartPos::Saved && !sr_clone.is_empty() {
+                    operations::get_reading_progress(&db_guard, &sr_clone)
+                        .ok()
+                        .flatten()
+                        .filter(|p| p.chapter_path == ch_clone)
+                        .map(|p| p.page_index as usize)
+                        .unwrap_or(0)
+                } else {
+                    0
+                };
+                (chapters, saved_page)
+            };
 
             if chapters.is_empty() && !sr_clone.is_empty() {
                 chapters = scanner::scan_series(&sr_clone);
@@ -116,22 +136,16 @@ fn load_reader_chapter(series_path: String, chapter_path: String, start_pos: Cha
             let start_page = match start_pos {
                 ChapterStartPos::First => 0,
                 ChapterStartPos::End => last_page_index(images.len(), is_double),
-                ChapterStartPos::Saved if !sr_clone.is_empty() => {
-                    operations::get_reading_progress(&db_guard, &sr_clone)
-                        .ok()
-                        .flatten()
-                        .filter(|p| p.chapter_path == ch_clone)
-                        .map(|p| (p.page_index as usize).min(images.len().saturating_sub(1)))
-                        .unwrap_or(0)
-                }
-                ChapterStartPos::Saved => 0,
+                ChapterStartPos::Saved => saved_page.min(images.len().saturating_sub(1)),
             };
 
             (chapters, images, start_page)
         })
         .await;
 
-        if reader_chapter_sig().get_untracked().0 != chapter_path {
+        if !CHAPTER_GATE.is_current(gate_token)
+            || reader_chapter_sig().get_untracked().0 != chapter_path
+        {
             return;
         }
 
@@ -181,6 +195,11 @@ pub(super) fn reader_is_double_untracked() -> bool {
     st.reading_mode == ReadingMode::PageFlip && st.layout == PageLayout::Double
 }
 
+pub(crate) fn cancel_debounced_progress_save() {
+    let next_seq = reader_save_seq_sig().get_untracked().0.wrapping_add(1);
+    reader_save_seq_sig().set(ReaderSaveSeqState(next_seq));
+}
+
 pub(crate) fn schedule_debounced_progress_save() {
     let next_seq = reader_save_seq_sig().get_untracked().0.wrapping_add(1);
     reader_save_seq_sig().set(ReaderSaveSeqState(next_seq));
@@ -197,43 +216,60 @@ pub fn reader_flush_progress() {
     if series_path.is_empty() || chapter_path.is_empty() {
         return;
     }
-    let page = reader_page_sig().get_untracked().0 as u32;
-    let Some(db_arc) = current_db() else {
+    if PENDING_NOVEL_START_AT_END.load(Ordering::Acquire) {
         return;
-    };
-    let db_guard = db_arc.lock();
-    let is_fav = operations::get_series(&db_guard, &series_path)
-        .map(|s| s.is_favorite)
-        .unwrap_or(false);
+    }
+    let page = reader_page_sig().get_untracked().0 as u32;
+    if current_db().is_none() {
+        return;
+    }
     let prog = ReadingProgress {
         series_path: series_path.clone(),
-        chapter_path,
+        chapter_path: chapter_path.clone(),
         page_index: page,
         updated_at: chrono::Utc::now().to_rfc3339(),
     };
-    if let Err(err) = operations::save_reading_progress(&db_guard, &prog, is_fav) {
-        log::warn!("Failed to save reading progress: {err}");
-    } else {
-        let lib_last = operations::get_last_read_series(&db_guard)
-            .ok()
-            .flatten()
-            .and_then(|p| build_continue_info(&db_guard, &p));
-        let fav_last = operations::get_last_read_favorite(&db_guard)
-            .ok()
-            .flatten()
-            .and_then(|p| build_continue_info(&db_guard, &p));
+    // Optimistically update Continue Reading banners without blocking the UI thread on redb.
+    let series_meta = all_series_sig().with_untracked(|s| {
+        s.0.iter()
+            .find(|x| x.path == series_path)
+            .map(|x| (x.name.clone(), x.is_favorite, x.media_kind))
+    });
+    if let Some((series_name, is_fav, media_kind)) = series_meta {
+        let ch_meta = reader_chapters_sig().with_untracked(|chs| {
+            chs.0
+                .iter()
+                .find(|c| c.path == chapter_path)
+                .map(|c| (c.name.clone(), c.image_count))
+        });
+        let info = ContinueReadingInfo {
+            series_path,
+            series_name,
+            chapter_path,
+            chapter_name: ch_meta.as_ref().map(|c| c.0.clone()).unwrap_or_default(),
+            page_index: page,
+            image_count: ch_meta.map(|c| c.1).unwrap_or(0),
+            media_kind,
+        };
         batch(|| {
-            last_read_lib_sig().set(LastReadLibraryState(lib_last));
-            last_read_fav_sig().set(LastReadFavoriteState(fav_last));
+            last_read_lib_sig().set(LastReadLibraryState(Some(info.clone())));
+            if is_fav {
+                last_read_fav_sig().set(LastReadFavoriteState(Some(info)));
+            }
         });
     }
+    enqueue_progress_write(prog);
 }
 
 pub(super) fn go_to_chapter_at(index: usize, ch: ChapterSummary, start_pos: ChapterStartPos) {
+    cancel_debounced_progress_save();
     reader_flush_progress();
-    CHAPTER_GATE.advance();
-    READER_VISIBLE_PATHS.lock().clear();
+    PENDING_NOVEL_START_AT_END.store(false, Ordering::Release);
     let series_path = reader_series_sig().get_untracked().0;
+    CHAPTER_GATE.advance();
+    HOOK_CHAPTER_CHANGES.fetch_add(1, Ordering::AcqRel);
+    *LAST_GATE_CHAPTER.lock() = (series_path.clone(), ch.path.clone());
+    READER_VISIBLE_PATHS.lock().clear();
     batch(|| {
         reader_cp_sig().set(ReaderChapterPickerState(false));
         reader_qs_sig().set(ReaderQuickSettingsState(false));

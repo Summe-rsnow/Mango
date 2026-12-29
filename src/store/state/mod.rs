@@ -1,8 +1,18 @@
 //! Private reactive signals, shared domain types, and internal DB/runtime helpers.
 
-use std::collections::{HashMap, HashSet};
+mod image_cache;
+mod writes;
+
+pub(super) use image_cache::*;
+pub use image_cache::{
+    clear_image_failed, has_cached_image, image_src_for, is_image_failed, mark_image_failed,
+    request_image, request_reader_image,
+};
+pub(super) use writes::*;
+
+use std::collections::HashSet;
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
 
@@ -10,7 +20,6 @@ use crate::SyncMutex as Mutex;
 use bento::ui::ActionSheetItem;
 use bento::updater::UpdateStatus;
 use mochi::ChapterRequestGate;
-use nsh_core::element::ImageSrc;
 use nsh_core::prelude::*;
 use redb::Database;
 
@@ -136,8 +145,6 @@ pub(super) struct CoverPickerOpenState(pub(super) bool);
 pub(super) struct CoverPickerTargetState(pub(super) Option<String>);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct CoverCandidatesState(pub(super) Vec<String>);
-#[derive(Default, Clone, PartialEq)]
-pub(super) struct ImageCacheState(pub(super) HashMap<String, ImageSrc>);
 #[derive(Default, Clone, PartialEq)]
 pub(super) struct ReaderSeriesState(pub(super) String);
 #[derive(Default, Clone, PartialEq)]
@@ -280,14 +287,11 @@ pub(super) struct LibraryGridMetricsState(pub(super) GridViewportMetrics);
 pub(super) struct FavoritesGridMetricsState(pub(super) GridViewportMetrics);
 
 #[derive(Default, Clone, PartialEq)]
-pub(super) struct FailedImagesVersionState(pub(super) u64);
-#[derive(Default, Clone, PartialEq)]
 pub(super) struct SearchFocusSeqState(pub(super) u64);
 
-pub(super) static IN_FLIGHT_IMAGES: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
-pub(super) static FAILED_IMAGES: LazyLock<Mutex<HashSet<String>>> =
-    LazyLock::new(|| Mutex::new(HashSet::new()));
+pub(super) static PENDING_NOVEL_START_AT_END: AtomicBool = AtomicBool::new(false);
+pub(super) static LAST_GATE_CHAPTER: LazyLock<Mutex<(String, String)>> =
+    LazyLock::new(|| Mutex::new((String::new(), String::new())));
 pub(super) static LAST_DETAIL_TELEMETRY: LazyLock<Mutex<DetailTransitionTelemetry>> =
     LazyLock::new(|| Mutex::new(DetailTransitionTelemetry::default()));
 pub(super) static CHAPTER_GATE: LazyLock<ChapterRequestGate> =
@@ -371,9 +375,6 @@ pub(super) fn cover_picker_target_sig() -> Signal<CoverPickerTargetState> {
 pub(super) fn cover_candidates_sig() -> Signal<CoverCandidatesState> {
     global::<CoverCandidatesState>()
 }
-pub(super) fn image_cache_sig() -> Signal<ImageCacheState> {
-    global::<ImageCacheState>()
-}
 pub(super) fn reader_series_sig() -> Signal<ReaderSeriesState> {
     global::<ReaderSeriesState>()
 }
@@ -449,9 +450,6 @@ pub(super) fn detail_menu_sheet_open_sig() -> Signal<DetailMenuSheetOpenState> {
 pub(super) fn confirm_remove_dir_sig() -> Signal<ConfirmRemoveDirState> {
     global::<ConfirmRemoveDirState>()
 }
-pub(super) fn failed_images_ver_sig() -> Signal<FailedImagesVersionState> {
-    global::<FailedImagesVersionState>()
-}
 pub(super) fn search_focus_seq_sig() -> Signal<SearchFocusSeqState> {
     global::<SearchFocusSeqState>()
 }
@@ -489,14 +487,6 @@ pub(super) fn set_timeout_root(delay: Duration, f: impl FnOnce() + 'static) {
     root_owner().run(|| {
         std::mem::drop(set_timeout(delay, f));
     });
-}
-
-pub(super) struct InFlightGuard(pub(super) String);
-
-impl Drop for InFlightGuard {
-    fn drop(&mut self) {
-        IN_FLIGHT_IMAGES.lock().remove(&self.0);
-    }
 }
 
 pub(super) fn to_summary(r: &SeriesRecord) -> SeriesSummary {
@@ -636,129 +626,9 @@ pub(super) fn reload_from_db_handle(db: &Database) {
     apply_snapshot(load_snapshot_from_db(db, detail_path));
 }
 
-pub(super) fn persist_settings(settings: &AppSettings) {
-    let Some(db_arc) = current_db() else {
-        return;
-    };
-    let db_guard = db_arc.lock();
-    if let Err(err) = operations::save_settings(&db_guard, settings) {
-        log::warn!("Failed to save settings: {err}");
-    }
-}
-
 pub(super) fn update_settings_and_persist(f: impl FnOnce(&mut AppSettings)) {
     let mut next = settings_sig().get_untracked().0;
     f(&mut next);
     settings_sig().set(SettingsState(next.clone()));
     persist_settings(&next);
-}
-
-/// Marks `path` as failed to decode/load so shared-element transitions fall back cleanly to `N`.
-pub fn mark_image_failed(path: &str) {
-    if path.trim().is_empty() {
-        return;
-    }
-    let inserted = FAILED_IMAGES.lock().insert(path.to_owned());
-    if inserted {
-        failed_images_ver_sig().update(|v| v.0 = v.0.wrapping_add(1));
-    }
-}
-
-/// Clears a previous load failure marker for `path`.
-pub fn clear_image_failed(path: &str) {
-    if path.trim().is_empty() {
-        return;
-    }
-    let removed = FAILED_IMAGES.lock().remove(path);
-    if removed {
-        failed_images_ver_sig().update(|v| v.0 = v.0.wrapping_add(1));
-    }
-}
-
-/// Reactively returns `true` when `path` failed to load.
-pub fn is_image_failed(path: &str) -> bool {
-    let _ = failed_images_ver_sig().get();
-    FAILED_IMAGES.lock().contains(path)
-}
-
-/// Tracked lookup for any resolved cover, thumbnail, or reader page [`ImageSrc`].
-pub fn image_src_for(path: &str) -> Option<ImageSrc> {
-    image_cache_sig().with(|m| m.0.get(path).cloned())
-}
-
-/// Requests asynchronous resolution of `path` into [`image_src_for`] if not already cached or in flight.
-pub fn request_image(path: &str) {
-    request_image_internal(path, None);
-}
-
-/// Requests asynchronous resolution of a reader page/illustration image gated by [`CHAPTER_GATE`].
-pub fn request_reader_image(path: &str) {
-    let is_visible = READER_VISIBLE_PATHS.lock().contains(path);
-    if READER_PREFETCH_PAUSED.load(Ordering::Acquire) && !is_visible {
-        return;
-    }
-    let token = CHAPTER_GATE.current();
-    request_image_internal(path, Some(token));
-}
-
-fn request_image_internal(path: &str, chapter_token: Option<u64>) {
-    if path.trim().is_empty() {
-        return;
-    }
-    if image_cache_sig().with_untracked(|m| m.0.contains_key(path)) {
-        return;
-    }
-    if let Some(tok) = chapter_token
-        && !CHAPTER_GATE.is_current(tok)
-    {
-        HOOK_STALE_CANCELS.fetch_add(1, Ordering::Relaxed);
-        return;
-    }
-    {
-        let mut inflight = IN_FLIGHT_IMAGES.lock();
-        if !inflight.insert(path.to_owned()) {
-            return;
-        }
-    }
-    let key = path.to_owned();
-    spawn_root(async move {
-        let _guard = InFlightGuard(key.clone());
-        if let Some(tok) = chapter_token
-            && !CHAPTER_GATE.is_current(tok)
-        {
-            HOOK_STALE_CANCELS.fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-        let key_bg = key.clone();
-        let res = blocking(move || {
-            if let Some(tok) = chapter_token
-                && !CHAPTER_GATE.is_current(tok)
-            {
-                return Err("cancelled by chapter gate".to_owned());
-            }
-            crate::image_loader::load_image_src(&key_bg)
-        })
-        .await;
-        if let Some(tok) = chapter_token
-            && !CHAPTER_GATE.is_current(tok)
-        {
-            HOOK_STALE_CANCELS.fetch_add(1, Ordering::Relaxed);
-            return;
-        }
-        match res {
-            Ok(Ok(src)) => {
-                clear_image_failed(&key);
-                image_cache_sig().update(|cache| {
-                    if cache.0.len() > 512 {
-                        cache.0.clear();
-                    }
-                    cache.0.insert(key, src);
-                });
-            }
-            Ok(Err(_)) if chapter_token.is_none() => {
-                mark_image_failed(&key);
-            }
-            _ => {}
-        }
-    });
 }

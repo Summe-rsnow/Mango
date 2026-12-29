@@ -1,132 +1,15 @@
 //! Library scanning, filtering, sorting, and batch selection commands.
 
-use std::collections::VecDeque;
-use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
-
-use crate::SyncMutex as Mutex;
 use nsh_core::prelude::*;
 
 use crate::db::models::{MediaKind, ReadingStatus, SeriesSummary, SortKey};
-use crate::db::operations;
 use crate::i18n;
 use crate::scanner;
 
 use super::notices;
 use super::state::*;
 
-enum SeriesMutation {
-    SetFavorite {
-        paths: Vec<String>,
-        is_favorite: bool,
-    },
-    ToggleFavorite {
-        path: String,
-    },
-    SetStatus {
-        paths: Vec<String>,
-        status: ReadingStatus,
-    },
-}
-
-#[derive(Default)]
-struct SeriesWriteQueue {
-    pending: VecDeque<SeriesMutation>,
-    draining: bool,
-}
-
-static SERIES_WRITE_QUEUE: LazyLock<Mutex<SeriesWriteQueue>> =
-    LazyLock::new(|| Mutex::new(SeriesWriteQueue::default()));
-
-struct SeriesWriteDrainGuard;
-
-impl Drop for SeriesWriteDrainGuard {
-    fn drop(&mut self) {
-        SERIES_WRITE_QUEUE.lock().draining = false;
-    }
-}
-
-fn enqueue_series_mutation(mutation: SeriesMutation) {
-    let should_spawn = {
-        let mut q = SERIES_WRITE_QUEUE.lock();
-        q.pending.push_back(mutation);
-        if q.draining {
-            false
-        } else {
-            q.draining = true;
-            true
-        }
-    };
-    if !should_spawn {
-        return;
-    }
-    spawn_root(async move {
-        let _guard = SeriesWriteDrainGuard;
-        loop {
-            let batch_ops: Vec<SeriesMutation> = {
-                let mut q = SERIES_WRITE_QUEUE.lock();
-                if q.pending.is_empty() {
-                    q.draining = false;
-                    return;
-                }
-                q.pending.drain(..).collect()
-            };
-            let Some(db_arc) = current_db() else {
-                return;
-            };
-            let had_fav_change = batch_ops.iter().any(|op| {
-                matches!(
-                    op,
-                    SeriesMutation::SetFavorite { .. } | SeriesMutation::ToggleFavorite { .. }
-                )
-            });
-            let res = blocking(
-                move || -> Result<Option<Option<ContinueReadingInfo>>, String> {
-                    let db_guard = db_arc.lock();
-                    for op in batch_ops {
-                        match op {
-                            SeriesMutation::SetFavorite { paths, is_favorite } => {
-                                operations::batch_update(&db_guard, &paths, |s| {
-                                    s.is_favorite = is_favorite;
-                                })?;
-                            }
-                            SeriesMutation::ToggleFavorite { path } => {
-                                operations::update_series(&db_guard, &path, |s| {
-                                    s.is_favorite = !s.is_favorite;
-                                })?;
-                            }
-                            SeriesMutation::SetStatus { paths, status } => {
-                                operations::batch_update(&db_guard, &paths, |s| {
-                                    s.status = status;
-                                })?;
-                            }
-                        }
-                    }
-                    if had_fav_change {
-                        let fav_last = operations::get_last_read_favorite(&db_guard)
-                            .ok()
-                            .flatten()
-                            .and_then(|p| build_continue_info(&db_guard, &p));
-                        Ok(Some(fav_last))
-                    } else {
-                        Ok(None)
-                    }
-                },
-            )
-            .await;
-
-            match res {
-                Ok(Ok(Some(fav_last))) => {
-                    last_read_fav_sig().set(LastReadFavoriteState(fav_last));
-                }
-                Ok(Ok(None)) => {}
-                _ => {
-                    refresh_series();
-                }
-            }
-        }
-    });
-}
+use std::path::{Path, PathBuf};
 
 fn status_rank(status: ReadingStatus) -> u8 {
     match status {
@@ -237,6 +120,7 @@ pub fn scan_library() {
     spawn_root(async move {
         let outcome = blocking(
             move || -> Result<(crate::db::models::ScanResult, DbSnapshot), String> {
+                flush_pending_db_writes_on_bg(&db_arc);
                 let (scanned, accessible_roots) = scanner::scan_library_with_roots(&dirs);
                 let db_guard = db_arc.lock();
                 let res = scanner::merge_into_db_for_roots(&db_guard, scanned, &accessible_roots)?;
@@ -399,7 +283,7 @@ pub fn batch_toggle_favorite() {
         });
     });
     exit_select_mode();
-    enqueue_series_mutation(SeriesMutation::SetFavorite {
+    enqueue_series_op(SeriesWriteOp::SetFavorite {
         paths,
         is_favorite: target_fav,
     });
@@ -428,7 +312,7 @@ pub fn batch_set_status(status: ReadingStatus) {
         });
     });
     exit_select_mode();
-    enqueue_series_mutation(SeriesMutation::SetStatus { paths, status });
+    enqueue_series_op(SeriesWriteOp::SetStatus { paths, status });
 }
 
 pub fn toggle_favorite(path: &str) {
@@ -451,14 +335,14 @@ pub fn toggle_favorite(path: &str) {
             }
         });
     });
-    let mutation = match next_fav {
-        Some(is_favorite) => SeriesMutation::SetFavorite {
+    let op = match next_fav {
+        Some(is_favorite) => SeriesWriteOp::SetFavorite {
             paths: vec![path],
             is_favorite,
         },
-        None => SeriesMutation::ToggleFavorite { path },
+        None => SeriesWriteOp::ToggleFavorite { path },
     };
-    enqueue_series_mutation(mutation);
+    enqueue_series_op(op);
 }
 
 pub fn set_series_status(path: &str, status: ReadingStatus) {
@@ -477,7 +361,7 @@ pub fn set_series_status(path: &str, status: ReadingStatus) {
             }
         });
     });
-    enqueue_series_mutation(SeriesMutation::SetStatus {
+    enqueue_series_op(SeriesWriteOp::SetStatus {
         paths: vec![path],
         status,
     });

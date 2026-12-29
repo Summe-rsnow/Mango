@@ -408,10 +408,10 @@ pub fn update_series_meta(
     tags: Vec<String>,
     summary: Option<String>,
 ) -> Result<(), String> {
-    let Some(db_arc) = current_db() else {
+    if current_db().is_none() {
         let loc = locale_sig().get_untracked().0;
         return Err(i18n::t(loc, "ErrorDbUnavailable").to_owned());
-    };
+    }
     let clean_name = name.trim().to_owned();
     let final_name = if clean_name.is_empty() {
         path.rsplit_once(['/', '\\'])
@@ -428,35 +428,65 @@ pub fn update_series_meta(
     let r#type = clean_opt(r#type);
     let summary = clean_opt(summary);
 
-    {
-        let db_guard = db_arc.lock();
-        operations::update_series(&db_guard, &path, |s| {
-            s.name = final_name.clone();
-            s.author = author.clone();
-            s.language = language.clone();
-            s.r#type = r#type.clone();
-            s.tags = tags.clone();
-            s.summary = summary.clone();
-        })?;
-        reload_from_db_handle(&db_guard);
-    }
+    // Apply optimistic state updates immediately and persist via the serialized background queue
+    // so UI frames never block on redb fsyncs and queued favorite/status toggles are never clobbered.
+    batch(|| {
+        all_series_sig().update(|s| {
+            if let Some(item) = s.0.iter_mut().find(|x| x.path == path) {
+                item.name = final_name.clone();
+                item.summary = summary.clone();
+            }
+        });
+        detail_sig().update(|d| {
+            if let Some(ref mut det) = d.0
+                && det.path == path
+            {
+                det.name = final_name.clone();
+                det.author = author.clone();
+                det.language = language.clone();
+                det.r#type = r#type.clone();
+                det.tags = tags.clone();
+                det.summary = summary.clone();
+            }
+        });
+    });
+    enqueue_series_op(SeriesWriteOp::UpdateMeta {
+        path,
+        name: final_name,
+        author,
+        language,
+        r#type,
+        tags,
+        summary,
+    });
     let loc = locale_sig().get_untracked().0;
     notices().notify_ok(i18n::t(loc, "NoticeSaved"));
     Ok(())
 }
 
 pub fn set_series_cover(path: String, cover_path: String) -> Result<(), String> {
-    let Some(db_arc) = current_db() else {
+    if current_db().is_none() {
         let loc = locale_sig().get_untracked().0;
         return Err(i18n::t(loc, "ErrorDbUnavailable").to_owned());
-    };
-    {
-        let db_guard = db_arc.lock();
-        operations::update_series(&db_guard, &path, |s| {
-            s.cover_path = Some(cover_path.clone())
-        })?;
-        reload_from_db_handle(&db_guard);
     }
+    batch(|| {
+        all_series_sig().update(|s| {
+            if let Some(item) = s.0.iter_mut().find(|x| x.path == path) {
+                item.cover_path = Some(cover_path.clone());
+            }
+        });
+        detail_sig().update(|d| {
+            if let Some(ref mut det) = d.0
+                && det.path == path
+            {
+                det.cover_path = Some(cover_path.clone());
+            }
+        });
+    });
+    enqueue_series_op(SeriesWriteOp::SetCover {
+        path,
+        cover_path: cover_path.clone(),
+    });
     request_image(&cover_path);
     Ok(())
 }
@@ -555,34 +585,58 @@ pub fn cover_candidates() -> Vec<String> {
 }
 
 pub fn open_cover_picker(series_path: &str) {
-    let mut candidates: Vec<String> = Vec::new();
-    if let Some(db_arc) = current_db() {
-        let db_guard = db_arc.lock();
-        if let Some(rec) = operations::get_series(&db_guard, series_path) {
-            for ch in rec.chapters.iter().take(3) {
-                let imgs = if ch.images.is_empty() {
-                    scanner::scan_series(&ch.path)
+    let target = series_path.to_owned();
+    batch(|| {
+        cover_picker_target_sig().set(CoverPickerTargetState(Some(target.clone())));
+        cover_candidates_sig().set(CoverCandidatesState(Vec::new()));
+        cover_picker_open_sig().set(CoverPickerOpenState(true));
+    });
+    let Some(db_arc) = current_db() else {
+        return;
+    };
+    spawn_root(async move {
+        let req_path = target.clone();
+        let candidates = blocking(move || {
+            let chapters: Vec<(String, Vec<String>)> = {
+                let db_guard = db_arc.lock();
+                operations::get_series(&db_guard, &req_path)
+                    .map(|rec| {
+                        rec.chapters
+                            .into_iter()
+                            .take(3)
+                            .map(|ch| (ch.path, ch.images))
+                            .collect()
+                    })
+                    .unwrap_or_default()
+            };
+            // Scan chapter folders/archives outside `db_arc.lock()`.
+            let mut found: Vec<String> = Vec::new();
+            for (ch_path, ch_imgs) in chapters {
+                let imgs = if ch_imgs.is_empty() {
+                    scanner::scan_series(&ch_path)
                         .into_iter()
                         .flat_map(|c| c.images)
                         .collect()
                 } else {
-                    ch.images.clone()
+                    ch_imgs
                 };
                 for img in imgs.into_iter().take(6) {
-                    if !candidates.contains(&img) {
-                        candidates.push(img);
+                    if !found.contains(&img) {
+                        found.push(img);
                     }
                 }
             }
+            found
+        })
+        .await;
+        if let Ok(found) = candidates
+            && cover_picker_target_sig().get_untracked().0.as_deref() == Some(target.as_str())
+        {
+            for path in found.iter().take(12) {
+                request_image(path);
+            }
+            cover_candidates_sig().set(CoverCandidatesState(found));
         }
-    }
-    for path in candidates.iter().take(12) {
-        request_image(path);
-    }
-    batch(|| {
-        cover_picker_target_sig().set(CoverPickerTargetState(Some(series_path.to_owned())));
-        cover_candidates_sig().set(CoverCandidatesState(candidates));
-        cover_picker_open_sig().set(CoverPickerOpenState(true));
     });
 }
 

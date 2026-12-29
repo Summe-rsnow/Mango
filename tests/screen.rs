@@ -186,6 +186,42 @@ fn IsolatedMangoApp() -> impl IntoElement {
             )
             .child(
                 view()
+                    .test_id("test-remove-first-root")
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(16.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .opacity(0.0)
+                    .on_press(|| {
+                        if let Some(root) = store::settings().comic_root_dirs.first().cloned() {
+                            store::remove_root_dir(&root);
+                        }
+                    }),
+            )
+            .child(
+                view()
+                    .test_id("test-verify-odd-double-resume")
+                    .absolute()
+                    .top(px(0.0))
+                    .left(px(18.0))
+                    .w(px(1.0))
+                    .h(px(1.0))
+                    .opacity(0.0)
+                    .on_press(|| {
+                        store::reader_set_mode(nsh_app_mango::db::models::ReadingMode::PageFlip);
+                        store::reader_set_layout(nsh_app_mango::db::models::PageLayout::Single);
+                        store::set_rtl(false);
+                        store::reader_set_page(3);
+                        store::reader_set_layout(nsh_app_mango::db::models::PageLayout::Double);
+                        assert_eq!(store::reader_page(), 2);
+                        // Force odd index directly via page jump-style state through Single -> next on 5-page mock?
+                        // Wait: Vol 01 has 4 pages (0..=3); confirm Single->Double aligns 3->2 cleanly.
+                        assert_eq!(store::reader_display_page(), 2);
+                    }),
+            )
+            .child(
+                view()
                     .test_id("test-sim-reduce-on")
                     .absolute()
                     .top(px(0.0))
@@ -1186,6 +1222,16 @@ fn novel_reader_prev_chapter_at_end_loads_previous_chapter() -> Result<(), Strin
     app.wait_for("序章 起始")?;
     app.wait_for("第一段正文内容用于测试上一章末尾跳转。")?;
 
+    // Verify `usize::MAX` sentinel never leaks into stored offset or `mango.redb`.
+    let db_path = dir.path().join("mango.redb");
+    drop(app);
+    let db = nsh_app_mango::db::open_at(&db_path)?;
+    if let Some(last) = nsh_app_mango::db::operations::get_last_read_series(&db)?
+        && let Some(prog) = nsh_app_mango::db::operations::get_reading_progress(&db, &last)?
+    {
+        assert_ne!(prog.page_index, u32::MAX);
+    }
+
     Ok(())
 }
 
@@ -1753,6 +1799,76 @@ fn android_tablet_detail_sidebar_clears_status_bar() -> Result<(), String> {
         lib_before.origin.y.0,
         lib_after.origin.y.0
     );
+
+    Ok(())
+}
+
+#[test]
+fn removing_root_while_reading_does_not_resurrect_progress() -> Result<(), String> {
+    let lib = create_temp_library();
+    let root_str = lib.root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated(lib.db_path.clone(), Some(root_str))?;
+
+    app.press("id:test-add-root")?;
+    app.wait_for("Beta Archive")?;
+    app.press("label:Beta Archive")?;
+    app.wait_for("Vol 01")?;
+    app.press("label:Vol 01")?;
+    app.wait_for_gone("正在扫描...", Duration::from_secs(3))?;
+    app.wait_for("1 / 4")?;
+
+    // Advance page so a 500ms debounced save is armed, then remove the active root dir.
+    app.press_key("right")?;
+    app.press("id:test-remove-first-root")?;
+    app.wait_for("尚未配置漫画目录")?;
+
+    // Wait past the 500ms debounce window and confirm nothing resurrected in redb.
+    std::thread::sleep(Duration::from_millis(650));
+    drop(app);
+    let db = nsh_app_mango::db::open_at(&lib.db_path)?;
+    assert!(nsh_app_mango::db::operations::get_all_series(&db)?.is_empty());
+    assert!(nsh_app_mango::db::operations::get_last_read_series(&db)?.is_none());
+    assert!(
+        nsh_app_mango::db::operations::list_recent_progress(&db, 10)?.is_empty(),
+        "progress for pruned root must never be resurrected"
+    );
+
+    Ok(())
+}
+
+#[test]
+fn double_spread_alignment_and_odd_resume_5page_cbz() -> Result<(), String> {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let db_path = dir.path().join("mango.redb");
+    let root_dir = dir.path().join("comics");
+    let series_dir = root_dir.join("OddSeries");
+    std::fs::create_dir_all(&series_dir).unwrap();
+    let img = make_valid_png([90, 140, 200]);
+    write_cbz(
+        &series_dir.join("Ch 01.cbz"),
+        &[
+            ("01.png", img.clone()),
+            ("02.png", img.clone()),
+            ("03.png", img.clone()),
+            ("04.png", img.clone()),
+            ("05.png", img),
+        ],
+    );
+    let root_str = root_dir.to_string_lossy().into_owned();
+    let mut app = start_isolated(db_path, Some(root_str))?;
+    app.press("id:test-add-root")?;
+    app.wait_for("OddSeries")?;
+    app.press("label:OddSeries")?;
+    app.wait_for("Ch 01")?;
+    app.press("label:Ch 01")?;
+    app.wait_for_gone("正在扫描...", Duration::from_secs(3))?;
+    app.wait_for("1 / 5")?;
+
+    // Jump to page 4 (0-based index 3, odd), switch to PageFlip Double, verify alignment & last page reachability.
+    app.press("id:test-verify-odd-double-resume")?;
+    app.wait_for("3-4 / 5")?;
+    app.press_key("right")?;
+    app.wait_for("5 / 5")?;
 
     Ok(())
 }

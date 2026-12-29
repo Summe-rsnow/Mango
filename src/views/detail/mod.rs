@@ -244,34 +244,37 @@ fn detail_toolbar(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
                         move || SharedString::from(t("ReaderBack")),
                         store::go_back_from_detail,
                     ))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap_1()
-                            .child(mobile_toolbar_icon_button(
-                                icons::STAR_FILLED,
-                                is_fav,
-                                move || {
-                                    SharedString::from(if is_fav() {
-                                        t("ContextUnfavorite")
-                                    } else {
-                                        t("ContextFavorite")
-                                    })
-                                },
-                                || {
-                                    if let Some(d) = untracked(store::detail) {
-                                        store::toggle_favorite(&d.path);
-                                    }
-                                },
-                            ))
-                            .child(mobile_toolbar_icon_button(
-                                icons::MORE_HORIZONTAL,
-                                store::detail_menu_sheet_open,
-                                move || SharedString::from(t("ActionMore")),
-                                || store::set_detail_menu_sheet_open(true),
-                            )),
-                    )
+                    .child(when(
+                        move || store::detail().is_some(),
+                        move || {
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap_1()
+                                .child(mobile_toolbar_icon_button(
+                                    icons::STAR_FILLED,
+                                    is_fav,
+                                    move || {
+                                        SharedString::from(if is_fav() {
+                                            t("ContextUnfavorite")
+                                        } else {
+                                            t("ContextFavorite")
+                                        })
+                                    },
+                                    || {
+                                        if let Some(d) = untracked(store::detail) {
+                                            store::toggle_favorite(&d.path);
+                                        }
+                                    },
+                                ))
+                                .child(mobile_toolbar_icon_button(
+                                    icons::MORE_HORIZONTAL,
+                                    store::detail_menu_sheet_open,
+                                    move || SharedString::from(t("ActionMore")),
+                                    || store::set_detail_menu_sheet_open(true),
+                                ))
+                        },
+                    ))
             })
             .otherwise(move || {
                 view()
@@ -287,118 +290,121 @@ fn detail_toolbar(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
                         || false,
                         store::go_back_from_detail,
                     ))
-                    .child(
-                        view()
-                            .flex_row()
-                            .items_center()
-                            .gap_2()
-                            .child(detail_favorite_button(
-                                false,
-                                is_fav,
-                                move || {
-                                    SharedString::from(if is_fav() {
-                                        t("ContextUnfavorite")
-                                    } else {
-                                        t("ContextFavorite")
-                                    })
-                                },
-                                move || SharedString::from(t("EditFavoriteLabel")),
-                                || {
-                                    if let Some(d) = untracked(store::detail) {
-                                        store::toggle_favorite(&d.path);
-                                    }
-                                },
-                            ))
-                            .child(
-                                styled_menu()
-                                    .trigger(more_menu_trigger(move || {
-                                        SharedString::from(t("ActionMore"))
-                                    }))
-                                    .child(styled_menu_item(
-                                        move || {
-                                            SharedString::from(if store::detail_edit_mode() {
-                                                t("EditCancel")
-                                            } else {
-                                                t("EditAction")
-                                            })
-                                        },
-                                        || {
-                                            trigger_layout_animation(MotionToken::Layout);
-                                            store::toggle_detail_edit_mode();
-                                        },
-                                    ))
-                                    .child(styled_menu_item(
-                                        move || SharedString::from(t("ChangeCover")),
-                                        || {
-                                            if let Some(d) = untracked(store::detail) {
-                                                store::open_cover_picker(&d.path);
-                                            }
-                                        },
-                                    ))
-                                    .child(styled_menu_item(
-                                        move || SharedString::from(t("SettingsOpenDir")),
-                                        || {
-                                            if let Some(d) = untracked(store::detail)
-                                                && let Err(err) =
-                                                    bento::shell::reveal_in_file_manager(Path::new(
+                    .child(when(
+                        move || store::detail().is_some(),
+                        move || {
+                            view()
+                                .flex_row()
+                                .items_center()
+                                .gap_2()
+                                .child(detail_favorite_button(
+                                    false,
+                                    is_fav,
+                                    move || {
+                                        SharedString::from(if is_fav() {
+                                            t("ContextUnfavorite")
+                                        } else {
+                                            t("ContextFavorite")
+                                        })
+                                    },
+                                    move || SharedString::from(t("EditFavoriteLabel")),
+                                    || {
+                                        if let Some(d) = untracked(store::detail) {
+                                            store::toggle_favorite(&d.path);
+                                        }
+                                    },
+                                ))
+                                .child(
+                                    styled_menu()
+                                        .trigger(more_menu_trigger(move || {
+                                            SharedString::from(t("ActionMore"))
+                                        }))
+                                        .child(styled_menu_item(
+                                            move || {
+                                                SharedString::from(if store::detail_edit_mode() {
+                                                    t("EditCancel")
+                                                } else {
+                                                    t("EditAction")
+                                                })
+                                            },
+                                            || {
+                                                trigger_layout_animation(MotionToken::Layout);
+                                                store::toggle_detail_edit_mode();
+                                            },
+                                        ))
+                                        .child(styled_menu_item(
+                                            move || SharedString::from(t("ChangeCover")),
+                                            || {
+                                                if let Some(d) = untracked(store::detail) {
+                                                    store::open_cover_picker(&d.path);
+                                                }
+                                            },
+                                        ))
+                                        .child(styled_menu_item(
+                                            move || SharedString::from(t("SettingsOpenDir")),
+                                            || {
+                                                if let Some(d) = untracked(store::detail)
+                                                    && let Err(err) =
+                                                        bento::shell::reveal_in_file_manager(
+                                                            Path::new(&d.path),
+                                                        )
+                                                {
+                                                    store::notices().notify_bad(err.to_string());
+                                                }
+                                            },
+                                        ))
+                                        .child(styled_menu_separator())
+                                        .child(styled_menu_item_checked(
+                                            move || status_fn() == ReadingStatus::WantToRead,
+                                            move || SharedString::from(t("EditStatusWantToRead")),
+                                            || {
+                                                if let Some(d) = untracked(store::detail) {
+                                                    store::set_series_status(
                                                         &d.path,
-                                                    ))
-                                            {
-                                                store::notices().notify_bad(err.to_string());
-                                            }
-                                        },
-                                    ))
-                                    .child(styled_menu_separator())
-                                    .child(styled_menu_item_checked(
-                                        move || status_fn() == ReadingStatus::WantToRead,
-                                        move || SharedString::from(t("EditStatusWantToRead")),
-                                        || {
-                                            if let Some(d) = untracked(store::detail) {
-                                                store::set_series_status(
-                                                    &d.path,
-                                                    ReadingStatus::WantToRead,
-                                                );
-                                            }
-                                        },
-                                    ))
-                                    .child(styled_menu_item_checked(
-                                        move || status_fn() == ReadingStatus::Completed,
-                                        move || SharedString::from(t("EditStatusCompleted")),
-                                        || {
-                                            if let Some(d) = untracked(store::detail) {
-                                                store::set_series_status(
-                                                    &d.path,
-                                                    ReadingStatus::Completed,
-                                                );
-                                            }
-                                        },
-                                    ))
-                                    .child(styled_menu_item_checked(
-                                        move || status_fn() == ReadingStatus::OnHold,
-                                        move || SharedString::from(t("EditStatusOnHold")),
-                                        || {
-                                            if let Some(d) = untracked(store::detail) {
-                                                store::set_series_status(
-                                                    &d.path,
-                                                    ReadingStatus::OnHold,
-                                                );
-                                            }
-                                        },
-                                    ))
-                                    .child(styled_menu_item_checked(
-                                        move || status_fn() == ReadingStatus::None,
-                                        move || SharedString::from(t("EditStatusNone")),
-                                        || {
-                                            if let Some(d) = untracked(store::detail) {
-                                                store::set_series_status(
-                                                    &d.path,
-                                                    ReadingStatus::None,
-                                                );
-                                            }
-                                        },
-                                    )),
-                            ),
-                    )
+                                                        ReadingStatus::WantToRead,
+                                                    );
+                                                }
+                                            },
+                                        ))
+                                        .child(styled_menu_item_checked(
+                                            move || status_fn() == ReadingStatus::Completed,
+                                            move || SharedString::from(t("EditStatusCompleted")),
+                                            || {
+                                                if let Some(d) = untracked(store::detail) {
+                                                    store::set_series_status(
+                                                        &d.path,
+                                                        ReadingStatus::Completed,
+                                                    );
+                                                }
+                                            },
+                                        ))
+                                        .child(styled_menu_item_checked(
+                                            move || status_fn() == ReadingStatus::OnHold,
+                                            move || SharedString::from(t("EditStatusOnHold")),
+                                            || {
+                                                if let Some(d) = untracked(store::detail) {
+                                                    store::set_series_status(
+                                                        &d.path,
+                                                        ReadingStatus::OnHold,
+                                                    );
+                                                }
+                                            },
+                                        ))
+                                        .child(styled_menu_item_checked(
+                                            move || status_fn() == ReadingStatus::None,
+                                            move || SharedString::from(t("EditStatusNone")),
+                                            || {
+                                                if let Some(d) = untracked(store::detail) {
+                                                    store::set_series_status(
+                                                        &d.path,
+                                                        ReadingStatus::None,
+                                                    );
+                                                }
+                                            },
+                                        )),
+                                )
+                        },
+                    ))
             }),
         )
 }

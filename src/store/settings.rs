@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::path::Path;
+use std::sync::atomic::Ordering;
 
 use bento::motion::MotionPreference;
 use bento::shell::ThemeMode;
@@ -236,34 +237,83 @@ pub fn remove_root_dir(dir: &str) {
         removed = s.comic_root_dirs.len() != before;
         remaining_dirs = s.comic_root_dirs.clone();
     });
-    if removed {
-        if let Some(db_arc) = current_db() {
+    if !removed {
+        return;
+    }
+
+    let loc = locale_sig().get_untracked().0;
+    let Some(db_arc) = current_db() else {
+        notices().notify_info(i18n::t(loc, "NoticeDirRemoved"));
+        return;
+    };
+
+    let active_series = match route_sig().get_untracked().0 {
+        Route::Detail(p) => Some(p),
+        Route::Reader { series_path, .. } | Route::NovelReader { series_path, .. } => {
+            Some(series_path)
+        }
+        _ => None,
+    };
+    let detail_path = current_detail_path_untracked();
+    let dir_owned = dir.to_owned();
+
+    // Prevent any stale debounced save from re-inserting progress for the removed root.
+    if let Some(ref p) = active_series {
+        drop_queued_progress_for_series(p);
+    }
+
+    spawn_root(async move {
+        let res = blocking(move || {
+            flush_pending_db_writes_on_bg(&db_arc);
+            let removed_norm = operations::normalize_path_for_prefix(&dir_owned);
+            let remaining_norm: Vec<String> = remaining_dirs
+                .iter()
+                .map(|d| d.trim())
+                .filter(|d| !d.is_empty())
+                .map(operations::normalize_path_for_prefix)
+                .collect();
+            let active_removed = active_series.as_deref().is_some_and(|p| {
+                !operations::is_under_any_root(p, &remaining_norm)
+                    || operations::is_under_any_root(p, &[removed_norm])
+            });
             let db_guard = db_arc.lock();
             let _ = operations::prune_series_outside_roots(&db_guard, &remaining_dirs);
-            reload_from_db_handle(&db_guard);
-        }
-        let valid_paths: HashSet<String> =
-            all_series_sig().with_untracked(|list| list.0.iter().map(|s| s.path.clone()).collect());
-        selected_paths_sig().update(|sel| sel.0.retain(|p| valid_paths.contains(p)));
-        let active_series = match route_sig().get_untracked().0 {
-            Route::Detail(p) => Some(p),
-            Route::Reader { series_path, .. } | Route::NovelReader { series_path, .. } => {
-                Some(series_path)
+            let snapshot = load_snapshot_from_db(&db_guard, detail_path);
+            (snapshot, active_removed)
+        })
+        .await;
+
+        if let Ok((snapshot, active_removed)) = res {
+            apply_snapshot(snapshot);
+            let valid_paths: HashSet<String> = all_series_sig()
+                .with_untracked(|list| list.0.iter().map(|s| s.path.clone()).collect());
+            selected_paths_sig().update(|sel| sel.0.retain(|p| valid_paths.contains(p)));
+            let current_active = match route_sig().get_untracked().0 {
+                Route::Detail(p) => Some(p),
+                Route::Reader { series_path, .. } | Route::NovelReader { series_path, .. } => {
+                    Some(series_path)
+                }
+                _ => None,
+            };
+            if let Some(p) = current_active
+                && (active_removed || !valid_paths.contains(&p))
+            {
+                // Clear reader session and cancel pending save BEFORE `navigate(Route::Library)`
+                // so `navigate()` never calls `reader_flush_progress()` for the deleted series.
+                super::reader::cancel_debounced_progress_save();
+                drop_queued_progress_for_series(&p);
+                PENDING_NOVEL_START_AT_END.store(false, Ordering::Release);
+                batch(|| {
+                    reader_series_sig().set(ReaderSeriesState(String::new()));
+                    reader_chapter_sig().set(ReaderChapterState(String::new()));
+                    detail_sig().set(DetailState(None));
+                    detail_progress_sig().set(DetailProgressState(None));
+                });
+                navigate(Route::Library);
             }
-            _ => None,
-        };
-        if let Some(p) = active_series
-            && !valid_paths.contains(&p)
-        {
-            batch(|| {
-                detail_sig().set(DetailState(None));
-                detail_progress_sig().set(DetailProgressState(None));
-            });
-            navigate(Route::Library);
         }
-        let loc = locale_sig().get_untracked().0;
         notices().notify_info(i18n::t(loc, "NoticeDirRemoved"));
-    }
+    });
 }
 
 pub fn about_open() -> bool {

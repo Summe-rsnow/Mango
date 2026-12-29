@@ -21,9 +21,7 @@ pub fn open_default() -> Result<Database, String> {
 
 fn is_corrupt_db_error(err: &DatabaseError) -> bool {
     match err {
-        DatabaseError::Storage(StorageError::Corrupted(_)) | DatabaseError::UpgradeRequired(_) => {
-            true
-        }
+        DatabaseError::Storage(StorageError::Corrupted(_)) => true,
         DatabaseError::Storage(StorageError::Io(io_err)) => {
             io_err.kind() == std::io::ErrorKind::InvalidData
         }
@@ -62,11 +60,20 @@ pub fn open_at(path: &Path) -> Result<Database, String> {
                 backup.display()
             );
             if let Err(rename_err) = std::fs::rename(path, &backup) {
-                log::warn!("Failed to quarantine corrupt db ({rename_err}); attempting remove");
-                let _ = std::fs::remove_file(path);
+                return Err(format!(
+                    "quarantine corrupt database {} to {}: {rename_err} (original error: {first_err})",
+                    path.display(),
+                    backup.display()
+                ));
             }
             Database::create(path)
                 .map_err(|e| format!("recreate redb database {}: {e}", path.display()))?
+        }
+        Err(first_err @ DatabaseError::UpgradeRequired(_)) => {
+            return Err(format!(
+                "database {} requires a schema upgrade ({first_err}); refusing to overwrite existing data",
+                path.display()
+            ));
         }
         Err(first_err) => {
             return Err(format!(
@@ -157,5 +164,13 @@ mod tests {
             operations::get_settings(&reopened).unwrap().language,
             "en-US"
         );
+    }
+
+    #[test]
+    fn upgrade_required_is_not_classified_as_corrupt() {
+        assert!(!is_corrupt_db_error(&DatabaseError::UpgradeRequired(1)));
+        assert!(is_corrupt_db_error(&DatabaseError::Storage(
+            StorageError::Corrupted("bad page".to_owned())
+        )));
     }
 }

@@ -18,15 +18,16 @@ use crate::scanner::archive;
 static ARCHIVE_CACHE: LazyLock<BoundedImageCache> = LazyLock::new(BoundedImageCache::standard);
 
 /// Resolves a comic page or cover path (`disk_path` or `archive_path::inner_path`) into an NSH [`ImageSrc`]
-/// populated with natural dimensions for layout sizing.
-pub fn load_image_src(path: &str) -> Result<ImageSrc, String> {
+/// populated with natural dimensions for layout sizing, alongside its estimated encoded byte cost.
+pub fn load_image_src_with_size(path: &str) -> Result<(ImageSrc, usize), String> {
     if path.trim().is_empty() {
         return Err("Empty image path".to_owned());
     }
 
     if let Some((archive_path, inner_path)) = path.split_once("::") {
         if let Some(cached) = ARCHIVE_CACHE.get(path) {
-            return Ok(cached.to_image_src());
+            let cost = cached.data_url.len().max(1);
+            return Ok((cached.to_image_src(), cost));
         }
         let data = archive::read_archive_image(archive_path, inner_path)?;
         if data.len() as u64 > MAX_IMAGE_SIZE {
@@ -37,12 +38,20 @@ pub fn load_image_src(path: &str) -> Result<ImageSrc, String> {
             ));
         }
         let cached = cached_image_from_bytes(&data);
+        let cost = cached.data_url.len().max(1);
         let src = cached.to_image_src();
         ARCHIVE_CACHE.insert(path.to_owned(), cached);
-        return Ok(src);
+        return Ok((src, cost));
     }
 
-    load_local_file_image_src(Path::new(path))
+    let src = load_local_file_image_src(Path::new(path))?;
+    Ok((src, path.len().saturating_add(256)))
+}
+
+/// Resolves a comic page or cover path (`disk_path` or `archive_path::inner_path`) into an NSH [`ImageSrc`]
+/// populated with natural dimensions for layout sizing.
+pub fn load_image_src(path: &str) -> Result<ImageSrc, String> {
+    load_image_src_with_size(path).map(|(src, _)| src)
 }
 
 /// Reads raw image bytes from a local disk path or `archive_path::inner_path` entry.

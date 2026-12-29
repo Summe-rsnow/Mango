@@ -1,36 +1,31 @@
 //! Library & Favorites view: Continue Reading banner, desktop filter chips, mobile filter/sort
 //! bottom sheet, bottom-anchored mobile BatchBar, and responsive virtualized cover grid (`list`).
 
+mod batch;
 mod cards;
+mod filters;
 
 use bento::responsive::{CardGridSpec, grid_columns_and_width_for};
 use bento::shell::{
     LayoutMetrics, ViewportClass, bottom_scroll_clearance, effective_safe_insets,
-    horizontal_fading_scroll, page_horizontal_padding,
+    page_horizontal_padding,
 };
-use bento::ui::{ActionSheetItem, ActionSheetTone, bottom_sheet};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
-use crate::db::models::{MediaKind, ReadingStatus, SeriesSummary, SortKey};
+use crate::db::models::{MediaKind, SeriesSummary};
 use crate::i18n;
-use crate::store::{self, LibraryFilter, Route};
+use crate::store::{self, Route};
 use crate::ui::{
-    BorderRole, ButtonKind, ControlRole, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone,
-    action, action_sm, action_with_icon, batch_menu_trigger, border_color, concentric_radius,
-    control_color, empty_state, filter_chip, icons, mobile_filter_trigger, radius_tier,
-    search_input_reactive, segmented_text_group, sheet_option_button, sort_chip_button,
-    status_badge, styled_menu, styled_menu_item, styled_menu_separator, surface_color, t,
-    text_color_role, touch_action_button, touch_action_with_icon, trigger_layout_animation,
+    BorderRole, ButtonKind, MotionToken, RadiusTier, SurfaceRole, TextRole, ValueTone, action,
+    action_with_icon, border_color, concentric_radius, empty_state, icons, mobile_filter_trigger,
+    radius_tier, search_input_reactive, status_badge, surface_color, t, text_color_role,
+    touch_action_with_icon, trigger_layout_animation,
 };
 
+use batch::{batch_bar_desktop, batch_bar_mobile};
 use cards::series_virtual_grid;
-
-fn is_filter_or_sort_active() -> bool {
-    store::status_filter() != LibraryFilter::All
-        || store::sort_key() != SortKey::Name
-        || !store::sort_asc()
-}
+use filters::{filter_and_sort_bar_desktop, is_filter_or_sort_active, mobile_filter_sort_sheet};
 
 /// Library (`is_favorites = false`) or Favorites (`is_favorites = true`) screen.
 pub fn library_screen(is_favorites: bool) -> impl IntoElement {
@@ -461,341 +456,6 @@ fn continue_reading_banner(is_favorites: bool, compact: Memo<bool>) -> impl Into
                 )
         },
     )
-}
-
-fn filter_chips_row(is_favorites: bool) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .gap_1p5()
-        .child(filter_chip(
-            || store::status_filter() == LibraryFilter::All,
-            move || SharedString::from(t("LibraryFilterAll")),
-            || store::set_status_filter(LibraryFilter::All),
-        ))
-        .child(filter_chip(
-            || store::status_filter() == LibraryFilter::Comics,
-            move || SharedString::from(t("LibraryFilterComics")),
-            || store::set_status_filter(LibraryFilter::Comics),
-        ))
-        .child(filter_chip(
-            || store::status_filter() == LibraryFilter::Novels,
-            move || SharedString::from(t("LibraryFilterNovels")),
-            || store::set_status_filter(LibraryFilter::Novels),
-        ))
-        .child(filter_chip(
-            || store::status_filter() == LibraryFilter::WantToRead,
-            move || SharedString::from(t("LibraryFilterWantToRead")),
-            || store::set_status_filter(LibraryFilter::WantToRead),
-        ))
-        .child(filter_chip(
-            || store::status_filter() == LibraryFilter::Completed,
-            move || SharedString::from(t("LibraryFilterCompleted")),
-            || store::set_status_filter(LibraryFilter::Completed),
-        ))
-        .child(filter_chip(
-            || store::status_filter() == LibraryFilter::OnHold,
-            move || SharedString::from(t("LibraryFilterOnHold")),
-            || store::set_status_filter(LibraryFilter::OnHold),
-        ))
-        .child(when(
-            move || !is_favorites,
-            || {
-                filter_chip(
-                    || store::status_filter() == LibraryFilter::Favorites,
-                    move || SharedString::from(t("LibraryFilterFavorites")),
-                    || store::set_status_filter(LibraryFilter::Favorites),
-                )
-            },
-        ))
-}
-
-fn sort_segmented() -> impl IntoElement {
-    segmented_text_group()
-        .child(sort_chip_button(
-            || store::sort_key() == SortKey::Name,
-            store::sort_asc,
-            move || SharedString::from(t("SortName")),
-            || store::toggle_sort(SortKey::Name),
-        ))
-        .child(sort_chip_button(
-            || store::sort_key() == SortKey::Status,
-            store::sort_asc,
-            move || SharedString::from(t("SortStatus")),
-            || store::toggle_sort(SortKey::Status),
-        ))
-}
-
-fn mobile_filter_sort_sheet(is_favorites: bool) -> impl IntoElement {
-    bottom_sheet(
-        store::filter_sheet_open,
-        store::set_filter_sheet_open,
-        move || SharedString::from(t("LibraryFilterSheetTitle")),
-        None,
-        0.72,
-        move || {
-            let filter_items: Vec<(LibraryFilter, &'static str)> = if is_favorites {
-                vec![
-                    (LibraryFilter::All, "LibraryFilterAll"),
-                    (LibraryFilter::Comics, "LibraryFilterComics"),
-                    (LibraryFilter::Novels, "LibraryFilterNovels"),
-                    (LibraryFilter::WantToRead, "LibraryFilterWantToRead"),
-                    (LibraryFilter::Completed, "LibraryFilterCompleted"),
-                    (LibraryFilter::OnHold, "LibraryFilterOnHold"),
-                ]
-            } else {
-                vec![
-                    (LibraryFilter::All, "LibraryFilterAll"),
-                    (LibraryFilter::Comics, "LibraryFilterComics"),
-                    (LibraryFilter::Novels, "LibraryFilterNovels"),
-                    (LibraryFilter::WantToRead, "LibraryFilterWantToRead"),
-                    (LibraryFilter::Completed, "LibraryFilterCompleted"),
-                    (LibraryFilter::OnHold, "LibraryFilterOnHold"),
-                    (LibraryFilter::Favorites, "LibraryFilterFavorites"),
-                ]
-            };
-
-            view()
-                .w_full()
-                .gap_4()
-                .pb_2()
-                .child(
-                    view()
-                        .w_full()
-                        .gap_2()
-                        .child(
-                            text(move || t("FilterSectionStatus"))
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || text_color_role(TextRole::Secondary)),
-                        )
-                        .child(view().flex_row().flex_wrap().gap_2().children(
-                            filter_items.into_iter().map(|(filter, key)| {
-                                sheet_option_button(
-                                    move || store::status_filter() == filter,
-                                    Some(icons::CHECK),
-                                    None,
-                                    move || SharedString::from(t(key)),
-                                    move || {
-                                        store::set_status_filter(filter);
-                                        store::set_filter_sheet_open(false);
-                                    },
-                                )
-                            }),
-                        )),
-                )
-                .child(
-                    view()
-                        .w_full()
-                        .gap_2()
-                        .child(
-                            text(move || t("FilterSectionSort"))
-                                .text_xs()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(move || text_color_role(TextRole::Secondary)),
-                        )
-                        .child(
-                            view()
-                                .flex_row()
-                                .flex_wrap()
-                                .gap_2()
-                                .child(dynamic(|| {
-                                    let active = store::sort_key() == SortKey::Name;
-                                    let arrow = if active {
-                                        Some(if store::sort_asc() {
-                                            icons::ARROW_UP
-                                        } else {
-                                            icons::ARROW_DOWN
-                                        })
-                                    } else {
-                                        None
-                                    };
-                                    sheet_option_button(
-                                        move || store::sort_key() == SortKey::Name,
-                                        arrow,
-                                        None,
-                                        move || SharedString::from(t("SortName")),
-                                        || store::toggle_sort(SortKey::Name),
-                                    )
-                                }))
-                                .child(dynamic(|| {
-                                    let active = store::sort_key() == SortKey::Status;
-                                    let arrow = if active {
-                                        Some(if store::sort_asc() {
-                                            icons::ARROW_UP
-                                        } else {
-                                            icons::ARROW_DOWN
-                                        })
-                                    } else {
-                                        None
-                                    };
-                                    sheet_option_button(
-                                        move || store::sort_key() == SortKey::Status,
-                                        arrow,
-                                        None,
-                                        move || SharedString::from(t("SortStatus")),
-                                        || store::toggle_sort(SortKey::Status),
-                                    )
-                                })),
-                        ),
-                )
-                .child(
-                    view()
-                        .w_full()
-                        .pt_1()
-                        .border_t_1()
-                        .border_color(move || border_color(BorderRole::Subtle))
-                        .child(touch_action_button(
-                            ButtonKind::Secondary,
-                            move || SharedString::from(t("FilterReset")),
-                            || {
-                                store::set_status_filter(LibraryFilter::All);
-                                if store::sort_key() != SortKey::Name || !store::sort_asc() {
-                                    store::toggle_sort(SortKey::Name);
-                                }
-                                store::set_filter_sheet_open(false);
-                            },
-                        )),
-                )
-        },
-    )
-}
-
-fn filter_and_sort_bar_desktop(is_favorites: bool) -> impl IntoElement {
-    view()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap_3()
-        .child(
-            horizontal_fading_scroll(20.0)
-                .flex_1()
-                .min_w(px(0.0))
-                .child(filter_chips_row(is_favorites)),
-        )
-        .child(view().flex_shrink_0().child(sort_segmented()))
-}
-
-fn open_batch_status_action_sheet() {
-    let title = t("BatchSetStatus").to_owned();
-    store::open_action_sheet(title, None, || {
-        vec![
-            ActionSheetItem::new(t("EditStatusWantToRead"), || {
-                store::batch_set_status(ReadingStatus::WantToRead);
-            })
-            .with_tone(ActionSheetTone::Primary),
-            ActionSheetItem::new(t("EditStatusCompleted"), || {
-                store::batch_set_status(ReadingStatus::Completed);
-            }),
-            ActionSheetItem::new(t("EditStatusOnHold"), || {
-                store::batch_set_status(ReadingStatus::OnHold);
-            }),
-            ActionSheetItem::new(t("EditStatusNone"), || {
-                store::batch_set_status(ReadingStatus::None);
-            }),
-        ]
-    });
-}
-
-fn batch_bar_desktop() -> impl IntoElement {
-    view()
-        .test_id("library-batch-bar")
-        .px_3()
-        .py_2()
-        .flex_row()
-        .flex_wrap()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .rounded(move || radius_tier(RadiusTier::Md))
-        .border_1()
-        .border_color(move || theme().primary)
-        .bg(move || control_color(ControlRole::Selected))
-        .child(
-            text(move || i18n::batch_selected(store::locale(), store::selected_count()))
-                .text_xs()
-                .font_weight(FontWeight::SEMIBOLD)
-                .tabular_nums()
-                .text_color(move || theme().accent_foreground),
-        )
-        .child(
-            view()
-                .flex_row()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .child(action_sm(
-                    ButtonKind::Secondary,
-                    move || SharedString::from(t("BatchFavorite")),
-                    store::batch_toggle_favorite,
-                ))
-                .child(
-                    styled_menu()
-                        .trigger(batch_menu_trigger(move || {
-                            SharedString::from(t("BatchSetStatus"))
-                        }))
-                        .child(styled_menu_item(
-                            move || SharedString::from(t("EditStatusWantToRead")),
-                            || store::batch_set_status(ReadingStatus::WantToRead),
-                        ))
-                        .child(styled_menu_item(
-                            move || SharedString::from(t("EditStatusCompleted")),
-                            || store::batch_set_status(ReadingStatus::Completed),
-                        ))
-                        .child(styled_menu_item(
-                            move || SharedString::from(t("EditStatusOnHold")),
-                            || store::batch_set_status(ReadingStatus::OnHold),
-                        ))
-                        .child(styled_menu_separator())
-                        .child(styled_menu_item(
-                            move || SharedString::from(t("EditStatusNone")),
-                            || store::batch_set_status(ReadingStatus::None),
-                        )),
-                ),
-        )
-}
-
-fn batch_bar_mobile() -> impl IntoElement {
-    view()
-        .test_id("library-batch-bar")
-        .absolute()
-        .left(move || px(page_horizontal_padding().0))
-        .right(move || px(page_horizontal_padding().1))
-        .bottom(move || px(effective_safe_insets().bottom + 12.0))
-        .px_3()
-        .py_2()
-        .flex_row()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .rounded(move || radius_tier(RadiusTier::Lg))
-        .border_1()
-        .border_color(move || theme().primary)
-        .bg(move || surface_color(SurfaceRole::Overlay))
-        .shadow_md()
-        .child(
-            text(move || i18n::batch_selected(store::locale(), store::selected_count()))
-                .text_sm()
-                .font_weight(FontWeight::SEMIBOLD)
-                .tabular_nums()
-                .text_color(move || text_color_role(TextRole::Primary)),
-        )
-        .child(
-            view()
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(touch_action_button(
-                    ButtonKind::Secondary,
-                    move || SharedString::from(t("BatchFavorite")),
-                    store::batch_toggle_favorite,
-                ))
-                .child(touch_action_button(
-                    ButtonKind::Primary,
-                    move || SharedString::from(t("BatchSetStatus")),
-                    open_batch_status_action_sheet,
-                )),
-        )
 }
 
 fn library_empty(is_favorites: bool) -> impl IntoElement {

@@ -13,6 +13,8 @@ pub fn reader_screen(win: WindowRef) -> impl IntoElement {
     let host = MangaReaderHost {
         is_active: Rc::new(|| matches!(store::route(), Route::Reader { .. })),
         loading: Rc::new(store::reader_loading),
+        // Mango does not yet maintain a dedicated manga-reader error signal (only novel_error).
+        error: None,
         images: Rc::new(store::reader_images),
         image_src: Rc::new(store::reader_image_src),
         request_image: Rc::new(store::request_reader_image),

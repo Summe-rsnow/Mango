@@ -3,6 +3,7 @@
 mod loader;
 mod state;
 
+use std::cell::Cell;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -27,7 +28,7 @@ use loader::{
     ChapterStartPos, go_to_chapter_at, preload_reader_window, reader_is_double_untracked,
 };
 
-pub(crate) use loader::schedule_debounced_progress_save;
+pub(crate) use loader::{cancel_debounced_progress_save, schedule_debounced_progress_save};
 pub use loader::{open_reader, reader_flush_progress};
 pub use state::{
     close_reader_popovers, reader_chapter_picker_open, reader_display_page, reader_fit_mode,
@@ -156,9 +157,11 @@ pub fn reader_set_page(page: usize) {
 
 fn reader_prev_page_raw() {
     let cur = reader_page_sig().get_untracked().0;
-    let step = if reader_is_double_untracked() { 2 } else { 1 };
-    if cur > 0 {
-        reader_set_page(cur.saturating_sub(step));
+    let is_double = reader_is_double_untracked();
+    let step = if is_double { 2 } else { 1 };
+    let base = if is_double { cur & !1 } else { cur };
+    if base > 0 {
+        reader_set_page(base.saturating_sub(step));
     } else if reader_chapter_idx_sig().get_untracked().0 > 0 {
         reader_prev_chapter_at_end();
     }
@@ -169,19 +172,16 @@ fn reader_next_page_raw() {
     let total = reader_images_sig().with_untracked(|imgs| imgs.0.len());
     let is_double = reader_is_double_untracked();
     let step = if is_double { 2 } else { 1 };
-    let at_last = if is_double {
-        cur + 2 >= total
-    } else {
-        cur + 1 >= total
-    };
+    let base = if is_double { cur & !1 } else { cur };
+    let at_last = base + step >= total;
     if at_last {
         let idx = reader_chapter_idx_sig().get_untracked().0;
         let len = reader_chapters_sig().with_untracked(|c| c.0.len());
         if idx + 1 < len {
             reader_next_chapter();
         }
-    } else if cur + step < total {
-        reader_set_page(cur + step);
+    } else {
+        reader_set_page(base + step);
     }
 }
 
@@ -242,7 +242,16 @@ pub fn reader_set_mode(mode: ReadingMode) {
 
 pub fn reader_set_layout(layout: PageLayout) {
     set_page_layout(layout);
-    let page = reader_page_sig().get_untracked().0;
+    let mut page = reader_page_sig().get_untracked().0;
+    if layout == PageLayout::Double
+        && settings_sig().get_untracked().0.reading_mode == ReadingMode::PageFlip
+    {
+        let aligned = page & !1;
+        if aligned != page {
+            page = aligned;
+            reader_page_sig().set(ReaderPageState(page));
+        }
+    }
     preload_reader_window(page);
 }
 
@@ -301,13 +310,17 @@ pub fn save_reader_page_image(page_idx: usize) {
             }
             candidates.push(crate::paths::saved_pages_dir());
 
-            match save_page_bytes_to_dirs(&filename, &bytes, &candidates) {
-                Ok(dest) => {
+            match blocking(move || save_page_bytes_to_dirs(&filename, &bytes, &candidates)).await {
+                Ok(Ok(dest)) => {
                     let path_s = dest.display().to_string();
                     notices().notify_ok(i18n::tf(loc, "NoticeSavedTo", &[("path", &path_s)]));
                 }
-                Err(e) => {
+                Ok(Err(e)) => {
                     notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &e)]));
+                }
+                Err(e) => {
+                    let err_s = e.to_string();
+                    notices().notify_bad(i18n::tf(loc, "NoticeSaveFailed", &[("err", &err_s)]));
                 }
             }
         } else {
@@ -358,8 +371,32 @@ pub fn reader_hook_stats() -> ReaderHookStats {
 /// Builds Mango's [`mochi::ReaderImageHooks`] connecting chapter-switch cancellation,
 /// visible-first request priority, and `Lifecycle::Background` prefetch pause & cache trim.
 pub fn reader_image_hooks() -> ReaderImageHooks {
+    let last_chapter_seen: Rc<Cell<Option<(String, usize)>>> = Rc::new(Cell::new(None));
     ReaderImageHooks {
-        on_chapter_change: Some(Rc::new(|_chapter_idx| {
+        on_chapter_change: Some(Rc::new(move |chapter_idx| {
+            let cur_series = reader_series_sig().get_untracked().0;
+            let cur_chapter = reader_chapter_sig().get_untracked().0;
+            let prev = last_chapter_seen.take();
+            let same = prev
+                .as_ref()
+                .is_some_and(|(p, i)| *p == cur_chapter && *i == chapter_idx);
+            last_chapter_seen.set(Some((cur_chapter.clone(), chapter_idx)));
+            // Ignore initial mount callback and redundant unmount/duplicate callbacks from Mochi.
+            if prev.is_none() || same {
+                return;
+            }
+            let already_gated = {
+                let mut gate_key = LAST_GATE_CHAPTER.lock();
+                if gate_key.0 == cur_series && gate_key.1 == cur_chapter {
+                    true
+                } else {
+                    *gate_key = (cur_series, cur_chapter);
+                    false
+                }
+            };
+            if already_gated {
+                return;
+            }
             CHAPTER_GATE.advance();
             READER_VISIBLE_PATHS.lock().clear();
             HOOK_CHAPTER_CHANGES.fetch_add(1, Ordering::AcqRel);
@@ -393,16 +430,12 @@ pub fn reader_image_hooks() -> ReaderImageHooks {
         on_background_trim: Some(Rc::new(|| {
             HOOK_BACKGROUND_TRIMS.fetch_add(1, Ordering::AcqRel);
             crate::image_loader::trim_on_background();
-            let keep_covers: HashSet<String> = all_series_sig()
-                .with_untracked(|s| s.0.iter().filter_map(|x| x.cover_path.clone()).collect());
             let keep_visible: HashSet<String> = READER_VISIBLE_PATHS.lock().clone();
-            image_cache_sig().update(|cache| {
-                if cache.0.len() > 24 {
-                    cache
-                        .0
-                        .retain(|k, _| keep_covers.contains(k) || keep_visible.contains(k));
-                }
-            });
+            IMAGE_LRU.lock().trim_for_background(
+                &keep_visible,
+                IMAGE_LRU_MAX_BYTES / 3,
+                IMAGE_TRIM_MAX_NON_VISIBLE,
+            );
         })),
         orientation_lock: Some(Rc::new(super::settings::reader_orientation_lock)),
         on_orientation_lock_change: Some(Rc::new(super::settings::set_reader_orientation_lock)),

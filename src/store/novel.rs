@@ -10,13 +10,16 @@ use crate::novel::{NovelBlock, NovelColumns, NovelPageMode, NovelThemePreset};
 use crate::scanner;
 
 use super::navigate;
-use super::reader::{reader_flush_progress, schedule_debounced_progress_save};
+use super::reader::{
+    cancel_debounced_progress_save, reader_flush_progress, schedule_debounced_progress_save,
+};
 use super::state::{request_reader_image, *};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NovelStartPos {
     Saved,
-    Offset(usize),
+    Start,
+    End,
 }
 
 pub fn novel_blocks() -> Vec<NovelBlock> {
@@ -25,6 +28,18 @@ pub fn novel_blocks() -> Vec<NovelBlock> {
 
 pub fn novel_char_offset() -> usize {
     novel_char_offset_sig().get().0
+}
+
+/// Offset accessor passed to `mochi::NovelReaderHost::char_offset`.
+/// Translates the internal `PENDING_NOVEL_START_AT_END` flag to Mochi's end-of-chapter
+/// jump contract without ever storing `usize::MAX` in signals or `redb`.
+pub fn novel_char_offset_for_host() -> usize {
+    let real = novel_char_offset_sig().get().0;
+    if PENDING_NOVEL_START_AT_END.load(Ordering::Acquire) {
+        usize::MAX
+    } else {
+        real
+    }
 }
 
 pub fn novel_error() -> Option<String> {
@@ -75,12 +90,18 @@ pub fn open_novel_reader(series_path: String, chapter_path: String) {
     ) {
         reader_flush_progress();
     }
+    cancel_debounced_progress_save();
+    PENDING_NOVEL_START_AT_END.store(false, Ordering::Release);
     CHAPTER_GATE.advance();
+    HOOK_CHAPTER_CHANGES.fetch_add(1, Ordering::AcqRel);
+    *LAST_GATE_CHAPTER.lock() = (series_path.clone(), chapter_path.clone());
     READER_VISIBLE_PATHS.lock().clear();
     READER_PREFETCH_PAUSED.store(false, Ordering::Release);
     batch(|| {
         reader_series_sig().set(ReaderSeriesState(series_path.clone()));
         reader_chapter_sig().set(ReaderChapterState(chapter_path.clone()));
+        reader_chapter_idx_sig().set(ReaderChapterIdxState(0));
+        reader_page_sig().set(ReaderPageState(0));
         reader_loading_sig().set(ReaderLoadingState(true));
         novel_blocks_sig().set(NovelBlocksState(Vec::new()));
         novel_char_offset_sig().set(NovelCharOffsetState(0));
@@ -96,32 +117,36 @@ pub fn open_novel_reader(series_path: String, chapter_path: String) {
     load_novel_chapter_async(series_path, chapter_path, NovelStartPos::Saved);
 }
 
-fn switch_novel_chapter_at(chapter_path: String, initial_offset: usize) {
+fn switch_novel_chapter_at(chapter_path: String, start_pos: NovelStartPos) {
     let series_path = reader_series_sig().get_untracked().0;
     if series_path.is_empty() {
         return;
     }
+    cancel_debounced_progress_save();
     reader_flush_progress();
+    let start_at_end = start_pos == NovelStartPos::End;
+    PENDING_NOVEL_START_AT_END.store(start_at_end, Ordering::Release);
     CHAPTER_GATE.advance();
+    HOOK_CHAPTER_CHANGES.fetch_add(1, Ordering::AcqRel);
+    *LAST_GATE_CHAPTER.lock() = (series_path.clone(), chapter_path.clone());
     READER_VISIBLE_PATHS.lock().clear();
     batch(|| {
         reader_chapter_sig().set(ReaderChapterState(chapter_path.clone()));
-        novel_char_offset_sig().set(NovelCharOffsetState(initial_offset));
+        reader_page_sig().set(ReaderPageState(0));
+        novel_blocks_sig().set(NovelBlocksState(Vec::new()));
+        novel_char_offset_sig().set(NovelCharOffsetState(0));
+        novel_error_sig().set(NovelErrorState(None));
         reader_cp_sig().set(ReaderChapterPickerState(false));
         route_sig().set(ActiveRoute(Route::NovelReader {
             series_path: series_path.clone(),
             chapter_path: chapter_path.clone(),
         }));
     });
-    load_novel_chapter_async(
-        series_path,
-        chapter_path,
-        NovelStartPos::Offset(initial_offset),
-    );
+    load_novel_chapter_async(series_path, chapter_path, start_pos);
 }
 
 pub fn switch_novel_chapter(chapter_path: String) {
-    switch_novel_chapter_at(chapter_path, 0);
+    switch_novel_chapter_at(chapter_path, NovelStartPos::Start);
 }
 
 pub fn novel_prev_chapter() {
@@ -145,7 +170,7 @@ pub fn novel_prev_chapter_at_end() {
     let next_ch =
         reader_chapters_sig().with_untracked(|c| c.0.get(idx - 1).map(|ch| ch.path.clone()));
     if let Some(p) = next_ch {
-        switch_novel_chapter_at(p, usize::MAX);
+        switch_novel_chapter_at(p, NovelStartPos::End);
     }
 }
 
@@ -159,6 +184,10 @@ pub fn novel_next_chapter() {
 }
 
 pub fn set_novel_char_offset(offset: usize) {
+    if offset == usize::MAX {
+        return;
+    }
+    PENDING_NOVEL_START_AT_END.store(false, Ordering::Release);
     novel_char_offset_sig().set(NovelCharOffsetState(offset));
     reader_page_sig().set(ReaderPageState(offset));
     schedule_debounced_progress_save();
@@ -166,57 +195,71 @@ pub fn set_novel_char_offset(offset: usize) {
 
 fn load_novel_chapter_async(series_path: String, chapter_path: String, start_pos: NovelStartPos) {
     let Some(db_arc) = current_db() else {
+        PENDING_NOVEL_START_AT_END.store(false, Ordering::Release);
         reader_loading_sig().set(ReaderLoadingState(false));
         return;
     };
     reader_loading_sig().set(ReaderLoadingState(true));
     novel_error_sig().set(NovelErrorState(None));
+    let gate_token = CHAPTER_GATE.current();
     let sr_clone = series_path.clone();
     let ch_clone = chapter_path.clone();
 
     spawn_root(async move {
         let data = blocking(move || {
-            let db_guard = db_arc.lock();
-            let rec = operations::get_series(&db_guard, &sr_clone);
-            let chapters: Vec<ChapterSummary> = rec
-                .as_ref()
-                .map(|r| {
-                    r.chapters
-                        .iter()
-                        .map(|c| ChapterSummary {
-                            name: c.name.clone(),
-                            path: c.path.clone(),
-                            images: c.images.clone(),
-                            image_count: c.image_count,
-                        })
-                        .collect()
-                })
-                .unwrap_or_default();
+            flush_pending_db_writes_on_bg(&db_arc);
+            let (chapters, start_offset) = {
+                let db_guard = db_arc.lock();
+                let rec = operations::get_series(&db_guard, &sr_clone);
+                let chapters: Vec<ChapterSummary> = rec
+                    .as_ref()
+                    .map(|r| {
+                        r.chapters
+                            .iter()
+                            .map(|c| ChapterSummary {
+                                name: c.name.clone(),
+                                path: c.path.clone(),
+                                images: c.images.clone(),
+                                image_count: c.image_count,
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
 
-            let start_offset = match start_pos {
-                NovelStartPos::Offset(off) => off,
-                NovelStartPos::Saved if !sr_clone.is_empty() => {
-                    operations::get_reading_progress(&db_guard, &sr_clone)
-                        .ok()
-                        .flatten()
-                        .filter(|p| p.chapter_path == ch_clone)
-                        .map(|p| p.page_index as usize)
-                        .unwrap_or(0)
-                }
-                NovelStartPos::Saved => 0,
+                let start_offset = match start_pos {
+                    NovelStartPos::Start | NovelStartPos::End => 0,
+                    NovelStartPos::Saved if !sr_clone.is_empty() => {
+                        operations::get_reading_progress(&db_guard, &sr_clone)
+                            .ok()
+                            .flatten()
+                            .filter(|p| p.chapter_path == ch_clone)
+                            .map(|p| {
+                                if p.page_index == u32::MAX {
+                                    0
+                                } else {
+                                    p.page_index as usize
+                                }
+                            })
+                            .unwrap_or(0)
+                    }
+                    NovelStartPos::Saved => 0,
+                };
+                (chapters, start_offset)
             };
-            drop(db_guard);
 
             let blocks_res = scanner::novel::load_novel_chapter(&ch_clone);
             (chapters, blocks_res, start_offset)
         })
         .await;
 
-        if reader_chapter_sig().get_untracked().0 != chapter_path {
+        if !CHAPTER_GATE.is_current(gate_token)
+            || reader_chapter_sig().get_untracked().0 != chapter_path
+        {
             return;
         }
 
         let Ok((chapters, blocks_res, start_offset)) = data else {
+            PENDING_NOVEL_START_AT_END.store(false, Ordering::Release);
             reader_loading_sig().set(ReaderLoadingState(false));
             return;
         };
@@ -227,6 +270,8 @@ fn load_novel_chapter_async(series_path: String, chapter_path: String, start_pos
 
         match blocks_res {
             Ok(blocks) => {
+                let start_at_end = start_pos == NovelStartPos::End && !blocks.is_empty();
+                PENDING_NOVEL_START_AT_END.store(start_at_end, Ordering::Release);
                 for b in &blocks {
                     if let NovelBlock::Illustration { src, .. } = b {
                         request_reader_image(src);
@@ -237,21 +282,22 @@ fn load_novel_chapter_async(series_path: String, chapter_path: String, start_pos
                     reader_chapter_idx_sig().set(ReaderChapterIdxState(idx));
                     novel_blocks_sig().set(NovelBlocksState(blocks));
                     novel_char_offset_sig().set(NovelCharOffsetState(start_offset));
-                    if start_offset != usize::MAX {
-                        reader_page_sig().set(ReaderPageState(start_offset));
-                    }
+                    reader_page_sig().set(ReaderPageState(start_offset));
                     novel_error_sig().set(NovelErrorState(None));
                     reader_loading_sig().set(ReaderLoadingState(false));
                 });
-                if start_offset != usize::MAX {
+                if !start_at_end {
                     reader_flush_progress();
                 }
             }
             Err(err) => {
+                PENDING_NOVEL_START_AT_END.store(false, Ordering::Release);
                 batch(|| {
                     reader_chapters_sig().set(ReaderChaptersState(chapters));
                     reader_chapter_idx_sig().set(ReaderChapterIdxState(idx));
                     novel_blocks_sig().set(NovelBlocksState(Vec::new()));
+                    novel_char_offset_sig().set(NovelCharOffsetState(0));
+                    reader_page_sig().set(ReaderPageState(0));
                     novel_error_sig().set(NovelErrorState(Some(err)));
                     reader_loading_sig().set(ReaderLoadingState(false));
                 });

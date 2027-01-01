@@ -5,7 +5,7 @@ pub mod operations;
 
 use std::path::{Path, PathBuf};
 
-use redb::{Database, DatabaseError, StorageError};
+use redb::Database;
 
 use self::models::{SERIES_TABLE, SETTINGS_TABLE};
 
@@ -19,69 +19,9 @@ pub fn open_default() -> Result<Database, String> {
     open_at(&default_db_path())
 }
 
-fn is_corrupt_db_error(err: &DatabaseError) -> bool {
-    match err {
-        DatabaseError::Storage(StorageError::Corrupted(_)) => true,
-        DatabaseError::Storage(StorageError::Io(io_err)) => {
-            io_err.kind() == std::io::ErrorKind::InvalidData
-        }
-        _ => false,
-    }
-}
-
 /// Opens (or creates) a Mango database at `path` and ensures required tables exist.
 pub fn open_at(path: &Path) -> Result<Database, String> {
-    if let Some(parent) = path.parent()
-        && !parent.as_os_str().is_empty()
-    {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("create database directory {}: {e}", parent.display()))?;
-    }
-    let db = match Database::create(path) {
-        Ok(d) => d,
-        Err(first_err) if path.is_file() && is_corrupt_db_error(&first_err) => {
-            let ts = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_secs();
-            let file_name = path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .unwrap_or("mango.redb");
-            let mut backup = path.with_file_name(format!("{file_name}.corrupt-{ts}"));
-            let mut seq = 1u32;
-            while backup.exists() {
-                backup = path.with_file_name(format!("{file_name}.corrupt-{ts}-{seq}"));
-                seq += 1;
-            }
-            log::warn!(
-                "Mango db open failed ({first_err}); quarantining {} to {} and recreating",
-                path.display(),
-                backup.display()
-            );
-            if let Err(rename_err) = std::fs::rename(path, &backup) {
-                return Err(format!(
-                    "quarantine corrupt database {} to {}: {rename_err} (original error: {first_err})",
-                    path.display(),
-                    backup.display()
-                ));
-            }
-            Database::create(path)
-                .map_err(|e| format!("recreate redb database {}: {e}", path.display()))?
-        }
-        Err(first_err @ DatabaseError::UpgradeRequired(_)) => {
-            return Err(format!(
-                "database {} requires a schema upgrade ({first_err}); refusing to overwrite existing data",
-                path.display()
-            ));
-        }
-        Err(first_err) => {
-            return Err(format!(
-                "open redb database {}: {first_err}",
-                path.display()
-            ));
-        }
-    };
+    let db = mochi::db_support::open_or_quarantine_db(path, "Mango")?;
     let tx = db.begin_write().map_err(|e| e.to_string())?;
     {
         let _ = tx.open_table(SERIES_TABLE).map_err(|e| e.to_string())?;
@@ -144,7 +84,7 @@ mod tests {
 
         let err = open_at(&db_path).expect_err("second open while locked must fail");
         assert!(
-            err.contains("open redb database"),
+            err.contains("open Mango redb database"),
             "unexpected error: {err}"
         );
 
@@ -168,9 +108,12 @@ mod tests {
 
     #[test]
     fn upgrade_required_is_not_classified_as_corrupt() {
-        assert!(!is_corrupt_db_error(&DatabaseError::UpgradeRequired(1)));
-        assert!(is_corrupt_db_error(&DatabaseError::Storage(
-            StorageError::Corrupted("bad page".to_owned())
-        )));
+        use redb::{DatabaseError, StorageError};
+        assert!(!mochi::db_support::is_corrupt_db_error(
+            &DatabaseError::UpgradeRequired(1)
+        ));
+        assert!(mochi::db_support::is_corrupt_db_error(
+            &DatabaseError::Storage(StorageError::Corrupted("bad page".to_owned()))
+        ));
     }
 }

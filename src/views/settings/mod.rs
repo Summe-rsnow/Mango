@@ -18,66 +18,14 @@ use crate::store;
 use crate::ui::{
     BorderRole, ButtonKind, IconKind, RadiusTier, SurfaceRole, TextRole, action, action_with_icon,
     border_color, card, icon_action_with_tip, icons, radius_tier, section_title_with_icon,
-    setting_row, surface_color, t, text_color_role, text_field_reactive, touch_action_button,
+    surface_color, t, text_color_role, text_field_reactive, touch_action_button,
     touch_action_with_icon,
 };
 
 use appearance::appearance_language_card;
+pub(super) use bento::ui::{responsive_setting_row, touch_wrap};
 use keymap::desktop_keymap_card;
 use reader::reading_defaults_card;
-
-pub(super) fn responsive_setting_row(
-    is_mobile: bool,
-    title: impl Fn() -> SharedString + Copy + 'static,
-    description: impl Fn() -> SharedString + Copy + 'static,
-    control: impl IntoElement,
-) -> impl IntoElement {
-    if is_mobile {
-        view()
-            .w_full()
-            .py_1()
-            .gap_2()
-            .child(
-                view()
-                    .w_full()
-                    .gap(px(2.0))
-                    .child(
-                        text(title)
-                            .text_sm()
-                            .font_weight(FontWeight::MEDIUM)
-                            .text_color(move || theme().foreground),
-                    )
-                    .child(
-                        text(description)
-                            .text_xs()
-                            .text_color(move || theme().muted_foreground),
-                    ),
-            )
-            .child(
-                view()
-                    .w_full()
-                    .min_h(px(44.0))
-                    .items_start()
-                    .justify_center()
-                    .child(control),
-            )
-            .into_element()
-    } else {
-        setting_row(title, description, control).into_element()
-    }
-}
-
-fn touch_wrap(is_mobile: bool, el: AnyElement) -> AnyElement {
-    if is_mobile {
-        view()
-            .min_h(px(44.0))
-            .justify_center()
-            .child(el)
-            .into_element()
-    } else {
-        el
-    }
-}
 
 /// Settings screen using adaptive form max-width (`ISSUE-011`).
 pub fn settings_screen() -> impl IntoElement {

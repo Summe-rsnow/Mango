@@ -8,28 +8,12 @@ use std::path::PathBuf;
 
 /// Root application data directory (`mango.redb` lives here).
 pub fn data_dir() -> PathBuf {
-    #[cfg(not(target_os = "android"))]
-    {
-        let base = std::env::var_os("LOCALAPPDATA")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .or_else(dirs::data_local_dir)
-            .unwrap_or_else(std::env::temp_dir);
-        base.join("Mango")
-    }
-    #[cfg(target_os = "android")]
-    {
-        std::env::var_os("HOME")
-            .filter(|v| !v.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/data/data/com.xcmm.mango/files"))
-            .join("Mango")
-    }
+    mochi::paths::app_data_dir("Mango", "com.xcmm.mango")
 }
 
 /// Default `redb` database file (`mango.redb`) inside [`data_dir`].
 pub fn default_db_path() -> PathBuf {
-    data_dir().join("mango.redb")
+    mochi::paths::app_db_path("Mango", "com.xcmm.mango", "mango.redb")
 }
 
 /// Default managed local library directory used for imported books (`.cbz`, `.zip`, `.epub`, `.txt`).

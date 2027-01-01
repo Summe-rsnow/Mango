@@ -288,29 +288,3 @@ pub fn sort_chip_button(
                 ))
         }))
 }
-
-/// Overflow menu trigger button (`⋯`) for desktop Detail toolbar.
-pub fn more_menu_trigger(a11y_label: impl IntoReactive<SharedString>) -> impl IntoElement {
-    let a11y = a11y_label.into_reactive().map(Some);
-    base_button()
-        .accessibility_label(a11y)
-        .w(px(30.0))
-        .h(px(30.0))
-        .items_center()
-        .justify_center()
-        .rounded(move || radius_tier(RadiusTier::Md))
-        .border_1()
-        .border_color(move || border_color(BorderRole::Subtle))
-        .bg(move || surface_color(SurfaceRole::Base))
-        .hover(|s| {
-            s.bg(move || control_color(ControlRole::Hover))
-                .border_color(move || border_color(BorderRole::Focus))
-        })
-        .active(|s| s.bg(move || control_color(ControlRole::Pressed)))
-        .transition_colors()
-        .duration(move || effective_duration_for(MotionToken::Hover))
-        .focus_visible(focus_ring)
-        .child(icons::svg_icon(icons::MORE_HORIZONTAL, 16.0, move || {
-            text_color_role(TextRole::Primary)
-        }))
-}

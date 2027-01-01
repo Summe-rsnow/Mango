@@ -1,6 +1,7 @@
 //! Hero section of the Series Detail view (cover art with §06 Shared Element `X` target,
 //! metadata chips, tags, summary, and Continue Reading CTA).
 
+use mochi::detail::{detail_hero_shell, detail_title_row, expandable_brief_block};
 use nsh_base::theme;
 use nsh_core::prelude::*;
 
@@ -8,10 +9,9 @@ use crate::db::models::{MediaKind, ReadingStatus};
 use crate::i18n;
 use crate::store;
 use crate::ui::{
-    BorderRole, ButtonKind, MotionToken, RadiusTier, SurfaceRole, TextRole, action_sm,
-    action_with_icon, border_color, cover_edit_scrim_button, cover_image, icons, radius_tier,
-    shared_element_transition, status_badge_reactive, surface_color, t, text_color_role,
-    touch_action_with_icon, trigger_layout_animation,
+    BorderRole, ButtonKind, RadiusTier, SurfaceRole, TextRole, action_with_icon, border_color,
+    cover_edit_scrim_button, cover_image, icons, radius_tier, shared_element_transition,
+    status_badge_reactive, surface_color, t, text_color_role, touch_action_with_icon,
 };
 
 fn cover_card(is_mobile: bool, compact: bool) -> impl IntoElement {
@@ -49,42 +49,23 @@ fn cover_card(is_mobile: bool, compact: bool) -> impl IntoElement {
 }
 
 fn metadata_column(is_mobile: bool) -> impl IntoElement {
-    let brief_expanded = signal(false);
-
     view()
         .w_full()
         .min_w(px(0.0))
         .gap_3()
-        .child(
-            view()
-                .w_full()
-                .min_w(px(0.0))
-                .flex_row()
-                .items_center()
-                .gap_2()
-                .child(
-                    text(move || store::detail().map(|d| d.name).unwrap_or_default())
-                        .role(AccessibilityRole::Header)
-                        .min_w(px(0.0))
-                        .flex_1()
-                        .overflow_hidden()
-                        .number_of_lines(1)
-                        .truncate()
-                        .text_xl()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(move || theme().foreground),
-                )
-                .child(when(
-                    || store::detail().is_some_and(|d| d.status != ReadingStatus::None),
-                    || {
-                        status_badge_reactive(|| {
-                            store::detail()
-                                .map(|d| d.status)
-                                .unwrap_or(ReadingStatus::None)
-                        })
-                    },
-                )),
-        )
+        .child(detail_title_row(
+            move || store::detail().map(|d| d.name).unwrap_or_default(),
+            when(
+                || store::detail().is_some_and(|d| d.status != ReadingStatus::None),
+                || {
+                    status_badge_reactive(|| {
+                        store::detail()
+                            .map(|d| d.status)
+                            .unwrap_or(ReadingStatus::None)
+                    })
+                },
+            ),
+        ))
         .child(
             view()
                 .flex_row()
@@ -169,58 +150,11 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
                 ))
             },
         ))
-        .child(when(
-            || {
-                store::detail()
-                    .and_then(|d| d.summary)
-                    .is_some_and(|s| !s.trim().is_empty())
-            },
-            move || {
-                let has_long_summary = move || {
-                    store::detail().and_then(|d| d.summary).is_some_and(|s| {
-                        let tr = s.trim();
-                        tr.chars().count() > 72 || tr.contains('\n')
-                    })
-                };
-                view()
-                    .w_full()
-                    .min_w(px(0.0))
-                    .gap_1()
-                    .child(dynamic(move || {
-                        let body = text(move || {
-                            store::detail().and_then(|d| d.summary).unwrap_or_default()
-                        })
-                        .w_full()
-                        .min_w(px(0.0))
-                        .text_sm()
-                        .text_color(move || theme().muted_foreground);
-                        if brief_expanded.get() {
-                            body.into_element()
-                        } else {
-                            body.number_of_lines(3).into_element()
-                        }
-                    }))
-                    .child(when(has_long_summary, move || {
-                        view()
-                            .test_id("detail-brief-toggle")
-                            .flex_row()
-                            .justify_end()
-                            .child(action_sm(
-                                ButtonKind::Ghost,
-                                move || {
-                                    SharedString::from(if brief_expanded.get() {
-                                        t("DetailBriefCollapse")
-                                    } else {
-                                        t("DetailBriefExpand")
-                                    })
-                                },
-                                move || {
-                                    trigger_layout_animation(MotionToken::Layout);
-                                    brief_expanded.update(|v| *v = !*v);
-                                },
-                            ))
-                    }))
-            },
+        .child(expandable_brief_block(
+            || store::detail().and_then(|d| d.summary).unwrap_or_default(),
+            || SharedString::from(t("DetailBriefExpand")),
+            || SharedString::from(t("DetailBriefCollapse")),
+            false,
         ))
         .child(when(
             || {
@@ -328,29 +262,11 @@ fn metadata_column(is_mobile: bool) -> impl IntoElement {
 pub(super) fn hero_section(is_mobile: bool, compact: Memo<bool>) -> impl IntoElement {
     dynamic(move || {
         let is_cmp = compact.get();
-        if is_cmp {
-            view()
-                .w_full()
-                .items_center()
-                .gap_4()
-                .child(cover_card(is_mobile, true))
-                .child(metadata_column(is_mobile))
-                .into_element()
-        } else {
-            view()
-                .w_full()
-                .flex_row()
-                .items_start()
-                .gap_6()
-                .child(cover_card(is_mobile, false))
-                .child(
-                    view()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .child(metadata_column(is_mobile)),
-                )
-                .into_element()
-        }
+        detail_hero_shell(
+            is_cmp,
+            cover_card(is_mobile, is_cmp),
+            metadata_column(is_mobile),
+        )
     })
 }
 

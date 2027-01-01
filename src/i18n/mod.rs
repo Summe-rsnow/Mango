@@ -2,11 +2,11 @@
 //! via [`bento::LocaleCatalog`].
 
 pub use bento::BentoLocale as Locale;
-use bento::LocaleCatalog;
 
-static MANGO_LOCALES: LocaleCatalog = LocaleCatalog::new(
-    include_str!("../../assets/locales/zh-CN.json"),
-    include_str!("../../assets/locales/en-US.json"),
+bento::define_locale_bundle!(
+    MANGO_LOCALES,
+    "../../assets/locales/zh-CN.json",
+    "../../assets/locales/en-US.json",
 );
 
 /// Looks up a static UI copy key for `locale`.

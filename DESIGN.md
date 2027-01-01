@@ -2,7 +2,7 @@
 
 ## 1. Product Purpose & Targets
 
-**Mango** (`nsh-app-mango`) is a lightweight, high-performance native dual-platform (Desktop & Android) local manga & novel reader built on **Native Shell (NSH 0.9.0)**, **`Bento` (`2.0`)**, and **`Mochi` (`2.0` hooks)**.
+**Mango** (`nsh-app-mango` `v1.9.0`) is a lightweight, high-performance native dual-platform (Desktop & Android) local manga & novel reader built on **Native Shell (NSH 0.12.0)**, **`Bento` (`v2.4.0`)**, and **`Mochi` (`v2.4.0`)**.
 
 - **Desktop targets**: Windows, macOS, and Linux (`minSize: 900x600`, hidden `48px` native title bar, `200px` sidebar, system tray, pointer + keyboard-first workflow, bilingual `zh-CN` / `en-US`).
 - **Mobile target (Android)**: Edge-to-Edge adaptive layout (`ViewportClass` + `LayoutMetrics::current()` + `effective_safe_insets()`), notch/cutout-aware compact top bar with collapsible search, floating 3-tab capsule dock (`Library` / `Favorites` / `Settings`) with scroll auto-hide and gesture-bar / R-corner clearance, `44pt` minimum touch targets, bottom `action_sheet` card actions, hardware back-stack handling (`on_back_press`), and file import (`.cbz`/`.zip`/`.epub`/`.txt`) into app-private library storage.
@@ -56,7 +56,7 @@ All presentation colors in `src/` are consumed exclusively via `nsh_base::theme(
 ```text
 Desktop (Expanded / Medium):
 +------------------------------------------------------------------------------+
-| [logo-mark] Mango [v1.6.0]    [Route Title] [Scanning]   [Refresh][About][S/L/D] | 48px Title Bar
+| [logo-mark] Mango [v1.9.0]    [Route Title] [Scanning]   [Refresh][About][S/L/D] | 48px Title Bar
 +--------------------+---------------------------------------------------------+
 | Sidebar (200px)    | Active Workspace View (flex_1)                          |
 |  - Library         |   - Library / Favorites: Continue Reading banner,       |
@@ -252,7 +252,7 @@ Disposition tags: `reuse` (consume Bento/Mochi/NSH semantic primitive directly),
 
 ## 7. §06 Shared Element (`X`) Verification & Rollout Notes for `Matcha`
 
-`Mango` validates NSH 0.9.0 `View::shared_element` + `bento::motion::shared_element_transition` end-to-end across Desktop (`Windows` tested) and fallback paths in `tests/screen.rs::shared_element_x_bidirectional_and_n_i_fallbacks`:
+`Mango` validates NSH `0.12.0` `View::shared_element` + `bento::motion::shared_element_transition` end-to-end across Desktop (`Windows` tested) and fallback paths in `tests/screen.rs::shared_element_x_bidirectional_and_n_i_fallbacks`:
 
 1. **Scope-Qualified Keys Prevent Multi-Tab Collisions**:
    - Cover keys use `mango:cover:<scope>:<series_path>` (`scope` = `"library"` | `"favorites"`).
@@ -269,3 +269,11 @@ Disposition tags: `reuse` (consume Bento/Mochi/NSH semantic primitive directly),
    - **Offscreen Source -> `N`**: Record virtual-grid scroll/viewport bounds via `on_scroll` + `on_layout` (`set_grid_viewport_metrics` / `is_grid_card_visible`); if the clicked card or return target is outside the viewport, fall back to `N`.
    - **Non-Grid Triggers -> `N`**: Opening Detail from Continue Reading banner, reader Back (`go_back_from_reader`), or switching origin scope disables `X` on enter/return and uses `N`.
    - **Mid-Flight Back Interrupt -> `N`**: Track an active flight generation (`310ms` timeout matching `DEFAULT_SHARED_TRANSITION` `300ms`). If Back / `Escape` triggers while `in_flight`, suppress the return `shared_element` key immediately (`suppress_return_shared = true`) and settle cleanly via `N` with zero ghost layers.
+
+---
+
+## 8. NSH 0.12.0 Upgrade Notes (`v1.9.0`)
+
+- **Baseline**: `NSH 0.12.0 · Bento v2.4.0 · Mochi v2.4.0 · Mango v1.9.0`.
+- **Novel Reader Keyboard Flip (`ISSUE-017`)**: `views/novel_reader.rs` wires `NovelReaderHost::on_bind_flip` to `store::set_novel_flip_handler`, so desktop `READER_NEXT_PAGE` / `READER_PREVIOUS_PAGE` shortcuts invoke the animated flip handler in `Route::NovelReader`.
+- **Windows Installer Defaults (`ISSUE-018` / `ISSUE-019`)**: `.github/workflows/release.yml` calls `reusable-release-windows.yml@v2.4.0` with `create-desktop-shortcut: false` (`Flags: unchecked` on `desktopicon`) and `runasoriginaluser` post-install launches.

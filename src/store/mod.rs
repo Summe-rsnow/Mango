@@ -60,10 +60,10 @@ pub use mobile::{
 };
 pub use novel::{
     novel_blocks, novel_char_offset, novel_char_offset_for_host, novel_error, novel_next_chapter,
-    novel_prev_chapter, novel_prev_chapter_at_end, open_novel_reader, set_novel_char_offset,
-    set_novel_columns, set_novel_convert_sc, set_novel_font_size, set_novel_line_height_pct,
-    set_novel_padding, set_novel_page_mode, set_novel_paragraph_spacing, set_novel_theme,
-    set_novel_vertical_padding, switch_novel_chapter,
+    novel_prev_chapter, novel_prev_chapter_at_end, novel_step_page, open_novel_reader,
+    set_novel_char_offset, set_novel_columns, set_novel_convert_sc, set_novel_flip_handler,
+    set_novel_font_size, set_novel_line_height_pct, set_novel_padding, set_novel_page_mode,
+    set_novel_paragraph_spacing, set_novel_theme, set_novel_vertical_padding, switch_novel_chapter,
 };
 pub use reader::{
     ReaderHookStats, clamp_zoom, close_reader_popovers, compute_display_page, compute_total_pages,

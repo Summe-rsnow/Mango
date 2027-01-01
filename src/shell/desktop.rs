@@ -86,18 +86,16 @@ pub(super) fn install_desktop_hooks(
             keymap_actions::WINDOW_FULLSCREEN => {
                 toggle_window_fullscreen(&win_keymap);
             }
-            keymap_actions::READER_NEXT_PAGE => {
-                // Note: mochi v2.2.6 NovelReaderHost does not yet expose a page-turn callback.
-                if matches!(store::route(), Route::Reader { .. }) {
-                    store::reader_next_page();
-                }
-            }
-            keymap_actions::READER_PREVIOUS_PAGE => {
-                // Note: mochi v2.2.6 NovelReaderHost does not yet expose a page-turn callback.
-                if matches!(store::route(), Route::Reader { .. }) {
-                    store::reader_prev_page();
-                }
-            }
+            keymap_actions::READER_NEXT_PAGE => match store::route() {
+                Route::Reader { .. } => store::reader_next_page(),
+                Route::NovelReader { .. } => store::novel_step_page(1),
+                _ => {}
+            },
+            keymap_actions::READER_PREVIOUS_PAGE => match store::route() {
+                Route::Reader { .. } => store::reader_prev_page(),
+                Route::NovelReader { .. } => store::novel_step_page(-1),
+                _ => {}
+            },
             keymap_actions::READER_TOGGLE_HUD if store::route().is_reader() => {
                 store::toggle_reader_hud();
             }

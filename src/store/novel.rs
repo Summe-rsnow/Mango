@@ -1,5 +1,7 @@
 //! Novel reader session state, chapter switching, typography settings, and async loading.
 
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::atomic::Ordering;
 
 use nsh_core::prelude::*;
@@ -14,6 +16,24 @@ use super::reader::{
     cancel_debounced_progress_save, reader_flush_progress, schedule_debounced_progress_save,
 };
 use super::state::{request_reader_image, *};
+
+thread_local! {
+    /// Active novel reader animated page-flip callback (`dir > 0` next, `dir < 0` prev).
+    static NOVEL_FLIP_CB: RefCell<Option<Rc<dyn Fn(i32)>>> = const { RefCell::new(None) };
+}
+
+pub fn set_novel_flip_handler(cb: Option<Rc<dyn Fn(i32)>>) {
+    NOVEL_FLIP_CB.with(|slot| {
+        *slot.borrow_mut() = cb;
+    });
+}
+
+pub fn novel_step_page(delta: i32) {
+    let cb = NOVEL_FLIP_CB.with(|slot| slot.borrow().clone());
+    if let Some(cb) = cb {
+        cb(delta);
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum NovelStartPos {
